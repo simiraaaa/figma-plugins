@@ -332,8 +332,12 @@ interface UiMessage extends Record<string, unknown> {
   type: string;
 }
 
-/** code.ts を動かし、画面 (ui.html) の代わりに受け答えする。storage は figma.clientStorage の中身 */
-async function startLocalBridge(storage: Map<string, unknown>, getAsync = async (key: string) => storage.get(key)) {
+/** plugin の code.ts を動かし、画面 (ui.html) の代わりに受け答えする。storage は figma.clientStorage の中身 */
+async function startLocalBridge(
+  storage: Map<string, unknown>,
+  getAsync = async (key: string) => storage.get(key),
+  plugin = "local-bridge"
+) {
   const { target } = setup();
   const figma = (globalThis as unknown as { figma: Record<string, unknown> }).figma;
   const posted: UiMessage[] = [];
@@ -358,7 +362,7 @@ async function startLocalBridge(storage: Map<string, unknown>, getAsync = async 
   });
   (globalThis as { __html__?: string }).__html__ = "";
   const built = buildSync({
-    entryPoints: [path.join(root, "plugins/local-bridge/src/code.ts")],
+    entryPoints: [path.join(root, `plugins/${plugin}/src/code.ts`)],
     bundle: true,
     format: "iife",
     write: false,
@@ -436,6 +440,26 @@ test("負例: 画面の印がオンなら、保存した設定がまだオフで
       else assert.match(sent.find((m) => m.type === "run-result")?.body as string, /画像を渡さない設定なので/, label);
     }
   }
+});
+
+test("負例: 画像マスク固定の版は、画面の印や保存した設定がオフでも、切り替えを頼まれても、画像を渡さない", async () => {
+  const storage = new Map<string, unknown>([
+    [HIDDEN_KEY, false],
+    ["devRunToken:fileKeyA", "t"],
+  ]);
+  const { started, send } = await startLocalBridge(storage, undefined, "local-bridge-masked");
+  const start = started.find((m) => m.type === "dev-start");
+  assert.deepEqual([start?.imagesHidden, start?.imagesLocked], [true, true]);
+  assert.deepEqual(await send({ type: "images-hidden-set", hidden: false }), []);
+  const hidden = resultOf(await send(EXPORT));
+  assertNoSecret(hidden);
+  assert.deepEqual(indexOf(hidden).meta.maskedFrames, ["1:1", "1:3"]);
+  const script = { seq: 2, fileKey: "fileKeyA", code: "return typeof figma.exportAsync;", token: "t" };
+  const sent = await send({ type: "run-request", request: script, imagesHidden: false });
+  assert.match(sent.find((m) => m.type === "run-result")?.body as string, /画像を渡さない設定なので/);
+  // ふつうの版は、外せないと画面に伝えない
+  const normal = await startLocalBridge(new Map());
+  assert.equal(normal.started.find((m) => m.type === "dev-start")?.imagesLocked, false);
 });
 
 test("負例: 画像を渡さない設定を読めなければ、書き出さずに理由を返す", async () => {

@@ -208,7 +208,7 @@ export async function runScript(input: RunInput): Promise<string> {
   }
   if (hidden && READS_IMAGES.test(input.code)) {
     return failure(
-      "このファイルは画像を渡さない設定なので、画像を取り出す script (exportAsync・getBytesAsync) は実行していない。設定は人が Local Bridge の画面で決める。別の手で読もうとせず、画像が要るなら人に頼む"
+      "このファイルは画像を渡さない設定なので、画像を取り出す script (exportAsync・getBytesAsync) は実行していない。別の手で読もうとせず、画像が要るなら人に頼む"
     );
   }
   let fn: (figma: unknown) => Promise<unknown>;

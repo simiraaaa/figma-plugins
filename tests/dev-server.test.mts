@@ -2175,11 +2175,26 @@ test("Local Bridge の manifest は、書き出しに効く実行条件が Struc
   assert.ok((localBridge.permissions as unknown[]).includes("currentuser"), "Local Bridge の manifest に currentuser が無い");
 });
 
-test("Structure Dump の build は Local Bridge も作り直す (Local Bridge は書き出しを build で取り込む)", () => {
+test("画像マスク固定の Local Bridge は、名前と id と画面の置き場所のほかは Local Bridge と同じ manifest を持ち、build が manifest の指すファイルを作る", () => {
+  const read = (name: string) =>
+    JSON.parse(readFileSync(path.join(root, `plugins/${name}/manifest.json`), "utf8")) as Record<string, string>;
+  const normal = read("local-bridge");
+  const masked = read("local-bridge-masked");
+  assert.deepEqual({ ...masked, name: normal.name, id: normal.id, ui: normal.ui }, normal);
+  assert.notEqual(masked.name, normal.name);
+  assert.notEqual(masked.id, normal.id);
+  const { scripts } = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")) as { scripts: Record<string, string> };
+  for (const file of [masked.main, masked.ui]) {
+    assert.ok(scripts["build:local-bridge-masked"].includes(`--outfile=plugins/local-bridge-masked/${file}`), file);
+  }
+});
+
+test("Structure Dump の build は 2 つの Local Bridge も作り直す (Local Bridge は書き出しを build で取り込む)", () => {
   const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")) as {
     scripts: Record<string, string>;
   };
-  assert.match(pkg.scripts["build:dump"], /npm run build:local-bridge/);
+  assert.match(pkg.scripts["build:dump"], /npm run build:local-bridge$/);
+  assert.match(pkg.scripts["build:local-bridge"], /npm run build:local-bridge-masked$/);
 });
 
 test("配るプラグインの manifest は通信の設定と開発用のコマンドを持たない", () => {

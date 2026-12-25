@@ -1,0 +1,21 @@
+{
+  "name": "Local Bridge (画像マスク固定)",
+  "id": "figma-plugins-local-bridge-masked",
+  "api": "1.0.0",
+  "main": "dist/code.js",
+  "ui": "dist/ui.html",
+  "editorType": ["figma"],
+  "documentAccess": "dynamic-page",
+  "enablePrivatePluginApi": true,
+  "permissions": ["currentuser"],
+  "networkAccess": {
+    "allowedDomains": ["none"],
+    "devAllowedDomains": [
+      "http://localhost:47717/",
+      "http://localhost:47718/",
+      "http://localhost:47719/",
+      "http://localhost:47720/",
+      "http://localhost:47721/"
+    ]
+  }
+}

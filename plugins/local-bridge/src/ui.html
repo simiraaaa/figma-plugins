@@ -46,7 +46,7 @@
       <button id="renew-token">合言葉を作り直す</button>
     </div>
     <h2>画像</h2>
-    <label class="check"><input type="checkbox" id="hide-images"> AI に画像を渡さない</label>
+    <label class="check"><input type="checkbox" id="hide-images"> AI に画像を渡さない<span id="hide-images-locked" hidden> (この版では外せない)</span></label>
     <div class="meta">オンのあいだ、このファイルの書き出しでは写真などの画像を灰色に塗りつぶし、元の画像も渡さない。画像を取り出す script も実行しない。前に書き出した画像は消えない。</div>
     <h2>記録</h2>
     <div id="dev-log"></div>
@@ -456,6 +456,8 @@ onmessage = (event) => {
     document.getElementById("dev-file").textContent = `${devFile.name} (fileKey: ${devFile.key}・画面: ${devFile.session})`;
     document.getElementById("dev").hidden = false;
     document.getElementById("hide-images").checked = msg.imagesHidden;
+    document.getElementById("hide-images").disabled = msg.imagesLocked;
+    document.getElementById("hide-images-locked").hidden = !msg.imagesLocked;
     askToken(false).then(showRunToken);
     setStatus("依頼を待っている");
     localBridge();
