@@ -991,6 +991,8 @@ test("色の値は同じでも範囲ごとに塗りの変数が違うテキス�
 });
 
 const drawsRaster = (input: Record<string, unknown>) => mayDrawRaster({ id: "1:1", name: "n", ...input }, MIXED);
+/** 面ごとに塗りを持つ vectorNetwork */
+const faces = (...fills: unknown[][]) => ({ vertices: [], segments: [], regions: fills.map((f) => ({ fills: f })) });
 
 test("負例: 画像を描きうる塗り・効果・ノードと、知らない種類は、深い子や文字の一部でも画像を描きうるとみなす", () => {
   const image = { type: "IMAGE", imageHash: "aa", scaleMode: "FILL" };
@@ -1005,7 +1007,18 @@ test("負例: 画像を描きうる塗り・効果・ノードと、知らない
     "パターンの塗り": { type: "RECTANGLE", fills: [{ type: "PATTERN", sourceNodeId: "9:9" }] },
     "シェーダーの塗り": { type: "RECTANGLE", fills: [{ type: "SHADER" }] },
     "知らない塗り": { type: "RECTANGLE", fills: [{ type: "FUTURE_PAINT" }] },
-    "部分ごとに塗りの違うベクター": { type: "VECTOR", fills: MIXED },
+    "面の 1 つだけが画像のベクター": { type: "VECTOR", fills: MIXED, vectorNetwork: faces([solid(0, 0, 1)], [image]) },
+    // 面の塗りが全部同じだと、Figma は fills を空で返す
+    "面が全部同じ画像のベクター": { type: "VECTOR", fills: [], vectorNetwork: faces([image], [image]) },
+    "面を読めない、塗りが混在したベクター": { type: "VECTOR", fills: MIXED },
+    "面が無い、塗りが混在したベクター": { type: "VECTOR", fills: MIXED, vectorNetwork: faces() },
+    "面の 1 つの塗りを読めないベクター": {
+      type: "VECTOR",
+      fills: MIXED,
+      vectorNetwork: { vertices: [], segments: [], regions: [{ fills: [solid(0, 0, 1)] }, {}] },
+    },
+    // パス上の文字も vectorNetwork を持つ。面が単色でも、文字に画像が無いとは言えない
+    "塗りが混在したパス上の文字": { type: "TEXT_PATH", fills: MIXED, vectorNetwork: faces([solid(0, 0, 1)]) },
     "グループの背景の画像": { type: "GROUP", backgrounds: [image] },
     "知らない効果": { type: "FRAME", effects: [{ type: "SHADER" }] },
     "知らないノード": { type: "WIDGET" },
@@ -1041,6 +1054,7 @@ test("単色・グラデーション・影・非表示の画像だけなら、�
     },
     "中に置いたスライス": { type: "FRAME", children: [{ id: "1:2", name: "slice", type: "SLICE" }] },
     "非表示の効果": { type: "FRAME", effects: [{ type: "SHADER", visible: false }] },
+    "面ごとに色の違うベクター": { type: "VECTOR", fills: MIXED, vectorNetwork: faces([solid(0, 0, 1)], [solid(1, 0, 0)], []) },
     "色が部分ごとに違う文字": {
       type: "TEXT",
       characters: "ab",

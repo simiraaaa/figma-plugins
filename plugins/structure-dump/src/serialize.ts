@@ -760,8 +760,14 @@ function paintsMayDrawRaster(paints: unknown): boolean {
 }
 
 function fillsMayDrawRaster(node: AnyNode, mixed: unknown): boolean {
-  if (node.fills !== mixed) return paintsMayDrawRaster(node.fills);
-  // 塗りの混在を部分ごとに読めるのは文字だけ。ベクターの面ごとの塗りなどは、画像があるとみなす
+  if (paintsMayDrawRaster(node.fills)) return true;
+  // 面ごとに塗りを持つベクターの fills は、塗りが違えば mixed、全部同じなら空になるので、いつも面の側を見る
+  const regions = (node.vectorNetwork as { regions?: { fills?: unknown }[] } | undefined)?.regions ?? [];
+  if (regions.some((region) => paintsMayDrawRaster(region.fills))) return true;
+  if (node.fills !== mixed) return false;
+  // 塗りの混在を部分ごとに読めなければ、画像があるとみなす。
+  // TEXT_PATH も vectorNetwork を持つが、文字のパスのものなので、文字の塗りに画像が無いことの根拠にしない
+  if (node.type === "VECTOR") return regions.length === 0 || !regions.every((region) => Array.isArray(region.fills));
   if (node.type !== "TEXT") return true;
   const segments = (node.getStyledTextSegments as Function).call(node, ["fills"]) as { fills: unknown }[];
   return segments.some((segment) => paintsMayDrawRaster(segment.fills));
