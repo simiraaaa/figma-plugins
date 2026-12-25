@@ -227,14 +227,16 @@ export interface ImageMask {
 
 /** 画像を塗りつぶした SVG から描いた png。Figma の png は画像の中身を含むので、途中で失敗しても使わない */
 async function maskedPng(frame: FramePlan<SceneNode>, scale: number, mask: ImageMask): Promise<Uint8Array> {
-  const pixels = (length: number): number => Math.max(1, Math.round(length * scale));
+  // 回転した枠は、Figma の png と同じく回転後の外枠の大きさにする。端数は切り上げ (小さなずれは誤差とみなす)
+  const box = frame.node.absoluteBoundingBox ?? frame;
+  const pixels = (length: number): number => Math.max(1, Math.ceil(length * scale - 0.001));
   try {
     const svg = await frame.node.exportAsync({
       format: "SVG_STRING",
       useAbsoluteBounds: true,
       svgSimplifyStroke: false,
     });
-    return await mask.rasterize(mask.maskSvg(svg), pixels(frame.width), pixels(frame.height));
+    return await mask.rasterize(mask.maskSvg(svg), pixels(box.width), pixels(box.height));
   } catch (error) {
     throw new Error(
       `画像を塗りつぶした png を作れない (画像を含む Figma の png は使わない): ${errorDetail(error)}`

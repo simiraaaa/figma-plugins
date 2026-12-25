@@ -212,6 +212,20 @@ test("負例: 画像を渡さない書き出しでは、元画像・画面の pn
   assert.deepEqual(index.assets, {});
 });
 
+test("負例: 回転した画面は、回転後の外枠の大きさ (Figma の png と同じ、端数の切り上げ) で描き直す", async () => {
+  const { photo, target } = setup();
+  Object.assign(photo, { absoluteBoundingBox: { x: 0, y: 0, width: 307.611, height: 60.000004 } });
+  const drawn: number[][] = [];
+  await dump(target, 2, "both", {
+    maskSvg: maskSvgImages,
+    rasterize: async (svg, width, height) => {
+      drawn.push([width, height]);
+      return bytes(`drawn:${svg}`);
+    },
+  });
+  assert.deepEqual(drawn[0], [616, 120]);
+});
+
 test("負例: 描画に失敗した画面は、Figma の png に落とさず、png なしで警告に残す", async () => {
   const { photo, target } = setup();
   const files = filesOf(
