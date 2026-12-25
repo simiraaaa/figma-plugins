@@ -227,9 +227,9 @@ export interface ImageMask {
 
 /** 画像を塗りつぶした SVG から描いた png。Figma の png は画像の中身を含むので、途中で失敗しても使わない */
 async function maskedPng(frame: FramePlan<SceneNode>, scale: number, mask: ImageMask): Promise<Uint8Array> {
-  // Figma の png の大きさは、回転後の外枠 × 倍率の切り上げ (2026-12-25 に実測)
+  // Figma の png の大きさは、回転後の外枠 × 倍率の切り上げ。整数を超えた分が 0.01 画素に満たなければ切り捨てる (2026-12-25 に実測)
   const box = frame.node.absoluteBoundingBox ?? frame;
-  const pixels = (length: number): number => Math.max(1, Math.ceil(length * scale));
+  const pixels = (length: number): number => Math.max(1, Math.ceil(length * scale - 0.01));
   try {
     const svg = await frame.node.exportAsync({
       format: "SVG_STRING",

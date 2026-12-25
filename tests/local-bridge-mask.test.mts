@@ -212,10 +212,10 @@ test("負例: 画像を渡さない書き出しでは、元画像・画面の pn
   assert.deepEqual(index.assets, {});
 });
 
-test("負例: 描き直す png の大きさは、枠の width / height でなく外枠 (absoluteBoundingBox) × 倍率で、端数は切り上げる", async () => {
+test("負例: 描き直す png の大きさは、枠の width / height でなく外枠 (absoluteBoundingBox) × 倍率で、0.01 画素以上の端数は切り上げる", async () => {
   const { photo, withIcon, target } = setup();
   Object.assign(photo, { absoluteBoundingBox: { x: 0, y: 0, width: 307.611, height: 60 } });
-  Object.assign(withIcon, { absoluteBoundingBox: { x: 0, y: 0, width: 100.00025, height: 50 } });
+  Object.assign(withIcon, { absoluteBoundingBox: { x: 0, y: 0, width: 100.0045, height: 50.0055 } });
   const drawn: number[][] = [];
   await dump(target, 2, "both", {
     maskSvg: maskSvgImages,
@@ -226,7 +226,7 @@ test("負例: 描き直す png の大きさは、枠の width / height でなく
   });
   assert.deepEqual(drawn, [
     [616, 120],
-    [201, 100],
+    [200, 101],
   ]);
 });
 
