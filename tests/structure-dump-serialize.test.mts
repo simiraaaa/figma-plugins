@@ -1011,6 +1011,14 @@ test("負例: 画像を描きうる塗り・効果・ノードと、知らない
     // 面の塗りが全部同じだと、Figma は fills を空で返す
     "面が全部同じ画像のベクター": { type: "VECTOR", fills: [], vectorNetwork: faces([image], [image]) },
     "面を読めない、塗りが混在したベクター": { type: "VECTOR", fills: MIXED },
+    "面が無い、塗りが混在したベクター": { type: "VECTOR", fills: MIXED, vectorNetwork: faces() },
+    "面の 1 つの塗りを読めないベクター": {
+      type: "VECTOR",
+      fills: MIXED,
+      vectorNetwork: { vertices: [], segments: [], regions: [{ fills: [solid(0, 0, 1)] }, {}] },
+    },
+    // パス上の文字も vectorNetwork を持つ
+    "塗りが混在したパス上の文字": { type: "TEXT_PATH", fills: MIXED, vectorNetwork: faces() },
     "グループの背景の画像": { type: "GROUP", backgrounds: [image] },
     "知らない効果": { type: "FRAME", effects: [{ type: "SHADER" }] },
     "知らないノード": { type: "WIDGET" },

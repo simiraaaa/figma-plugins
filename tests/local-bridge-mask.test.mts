@@ -212,9 +212,10 @@ test("負例: 画像を渡さない書き出しでは、元画像・画面の pn
   assert.deepEqual(index.assets, {});
 });
 
-test("負例: 回転した画面は、回転後の外枠の大きさ (Figma の png と同じ、端数の切り上げ) で描き直す", async () => {
-  const { photo, target } = setup();
-  Object.assign(photo, { absoluteBoundingBox: { x: 0, y: 0, width: 307.611, height: 60.000004 } });
+test("負例: 描き直す png の大きさは、枠の width / height でなく外枠 (absoluteBoundingBox) × 倍率で、端数は切り上げる", async () => {
+  const { photo, withIcon, target } = setup();
+  Object.assign(photo, { absoluteBoundingBox: { x: 0, y: 0, width: 307.611, height: 60 } });
+  Object.assign(withIcon, { absoluteBoundingBox: { x: 0, y: 0, width: 100.00025, height: 50 } });
   const drawn: number[][] = [];
   await dump(target, 2, "both", {
     maskSvg: maskSvgImages,
@@ -223,7 +224,10 @@ test("負例: 回転した画面は、回転後の外枠の大きさ (Figma の 
       return bytes(`drawn:${svg}`);
     },
   });
-  assert.deepEqual(drawn[0], [616, 120]);
+  assert.deepEqual(drawn, [
+    [616, 120],
+    [201, 100],
+  ]);
 });
 
 test("負例: 描画に失敗した画面は、Figma の png に落とさず、png なしで警告に残す", async () => {

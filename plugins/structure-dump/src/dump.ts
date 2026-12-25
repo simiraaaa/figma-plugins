@@ -227,9 +227,9 @@ export interface ImageMask {
 
 /** 画像を塗りつぶした SVG から描いた png。Figma の png は画像の中身を含むので、途中で失敗しても使わない */
 async function maskedPng(frame: FramePlan<SceneNode>, scale: number, mask: ImageMask): Promise<Uint8Array> {
-  // 回転した枠は、Figma の png と同じく回転後の外枠の大きさにする。端数は切り上げ (小さなずれは誤差とみなす)
+  // Figma の png の大きさは、回転後の外枠 × 倍率の切り上げ (2026-12-25 に実測)
   const box = frame.node.absoluteBoundingBox ?? frame;
-  const pixels = (length: number): number => Math.max(1, Math.ceil(length * scale - 0.001));
+  const pixels = (length: number): number => Math.max(1, Math.ceil(length * scale));
   try {
     const svg = await frame.node.exportAsync({
       format: "SVG_STRING",
@@ -381,7 +381,7 @@ export async function dump(
         out.warnings.push(`枠の外に描画があり、png は枠で切った: ${frame.name} (${frame.id})`);
       }
       const masked = mask !== undefined && mayDrawRaster(node, figma.mixed) ? mask : undefined;
-      // 枠 (width × height) の範囲で書き出し、png の左上を枠の左上に合わせる (座標で png を指せるようにする)
+      // 枠の外の描画を切って書き出す。回転していない枠なら png の左上が枠の左上になり、座標で png を指せる
       const shot = await fetchBytes(() =>
         masked !== undefined
           ? maskedPng(frame, screenshotScale, masked)

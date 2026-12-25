@@ -73,7 +73,7 @@ Structure Dump 自体は通信しない。
   使い勝手として妥当か
 - 進捗表示 (`progress` メッセージ) が、書き出し中の UI に実際に反映されること
 - メニューから実行したとき `figma.command` に manifest の `command` が入り、スクリーンショットの倍率が切り替わること
-- `exportAsync` に `useAbsoluteBounds: true` を付けると、枠の外にはみ出した描画が切られ、png が枠 (`width` × `height` × 倍率) の大きさになること
+- `exportAsync` に `useAbsoluteBounds: true` を付けると、枠の外にはみ出した描画が切られること
 - ライブラリ (remote) の変数とスタイルを variables.json / styles.json に足す処理
   (実機で試したファイルは、変数もスタイルもファイルの中のものだけだった)
 - `annotations`・`hyperlink`・`textTruncation`・`variableModes` が実データで期待どおりに出ること
