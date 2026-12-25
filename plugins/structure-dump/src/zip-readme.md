@@ -88,7 +88,7 @@ GROUP の子の `x` / `y` は GROUP ではなく外側の container に対する
 
 ```
 {
-  "meta": { "fileName", "pluginVersion", "schemaVersion": "dump-v3", "exportedAt", "scope", "screenshotScale", "images", "warnings": [] },
+  "meta": { "fileName", "pluginVersion", "schemaVersion": "dump-v3", "exportedAt", "scope", "screenshotScale", "images", "maskedFrames", "warnings": [] },
   "sections": [ <セクション> ],
   "frames": [ <画面フレーム> ],
   "assets": { "<imageRef>": "assets/<imageRef>.<拡張子>" }
@@ -115,6 +115,13 @@ GROUP の子の `x` / `y` は GROUP ではなく外側の container に対する
     構造の json が無いので、`assets` の画像がどのノードのものかは引けない。
     `only` でも、画像の素材を集めるために構造は読み取る。そのため、読み取りの警告は `meta.warnings` に残る。
     読み取りに失敗すると書き出し全体が止まり、画像だけを出すことはしない。
+- `meta.maskedFrames`: 人が「AI に画像を渡さない」をオンにした Local Bridge からの書き出しにだけある。
+  値は、画像 (写真などの塗り) の所を灰色に塗りつぶして png を描き直した画面フレームの id の配列。
+  画像を含む画面フレームが無ければ空の配列になる。
+  - 塗りつぶした灰色はデザインの色ではない。透明な部分のある画像も四角い灰色になる。
+  - 描き直した png は Figma が描いたものではないので、影・ぼかし・文字の縁がほかの png と少し違うことがある。
+  - 元画像は入らず、`assets` は空。ノードの `fills[].imageRef` は残るが、`assets` では引けない (取得の失敗ではないので `meta.warnings` にも出ない)。
+  - 塗りつぶせなかった画面フレームは `png` キーが無く、理由が `meta.warnings` にある。
 - `meta.warnings`: 次のものが 1 行ずつ入る。
   - 書き出し中に起きた失敗 (スクリーンショット失敗・空の PNG・画像の取得失敗・コンポーネント情報の読み取り失敗など)
   - 非表示のため除外したノード (`非表示のため除外: <name> (<id>)`)

@@ -907,6 +907,17 @@ test("index.json (images: both): meta.images は both で、png と json を両�
   assertComponentsKept(home, loose);
 });
 
+test("index.json: 画像を塗りつぶした書き出しだけ、描き直した画面の id が meta.maskedFrames に入る", () => {
+  const shown = frame("g:1", "Shown", { w: 390, h: 844 });
+  page([shown]);
+  const meta = { fileName: "f", pluginVersion: "0", exportedAt: "t", scope: "s", screenshotScale: 2, images: "both" as const, warnings: [] };
+  const metaOf = (extra: { maskedFrames?: string[] }) =>
+    buildIndex(planOf([shown]), { ...meta, ...extra }, new Set(), new Map(), new Map()).meta as Record<string, unknown>;
+  assert.deepEqual(metaOf({ maskedFrames: ["g:1"] }).maskedFrames, ["g:1"]);
+  assert.deepEqual(metaOf({ maskedFrames: [] }).maskedFrames, []);
+  assert.equal("maskedFrames" in metaOf({}), false);
+});
+
 test("longPaths: 出さないファイルのパスは数えない (only は json、none は png)", () => {
   const longName = "い".repeat(40);
   const top = section("n:1", longName, {

@@ -26,6 +26,7 @@ import {
   FetchResult,
   FrameComponent,
   frameComponentOf,
+  FramePlan,
   ImagesMode,
   longPaths,
   MAX_ZIP_PATH_CHARS,
@@ -215,14 +216,35 @@ export function currentPageTarget(): DumpTarget {
       };
 }
 
+/** 画像の中身を出さない書き出しに要る処理 (Local Bridge が渡す) */
+export interface ImageMask {
+  /** SVG の中の画像を塗りつぶす。塗りつぶせなければ throw */
+  maskSvg(svg: string): string;
+  /** 塗りつぶした SVG を width × height の png にする */
+  rasterize(svg: string, width: number, height: number): Promise<Uint8Array>;
+}
+
+/** 画像を塗りつぶした SVG から描いた png。Figma の png は画像の中身を含むので、途中で失敗しても使わない */
+async function maskedPng(frame: FramePlan<SceneNode>, scale: number, mask: ImageMask): Promise<Uint8Array> {
+  const svg = await frame.node.exportAsync({
+    format: "SVG_STRING",
+    useAbsoluteBounds: true,
+    svgSimplifyStroke: false,
+  });
+  const pixels = (length: number): number => Math.max(1, Math.round(length * scale));
+  return mask.rasterize(mask.maskSvg(svg), pixels(frame.width), pixels(frame.height));
+}
+
 /**
  * images が none なら png・SVG・画像を出さず、only なら png と画像だけを出す。
- * only でも構造は書き出しと同じように辿る (image fill の imageRef と画面フレームのコンポーネント名を集めるため)
+ * only でも構造は書き出しと同じように辿る (image fill の imageRef と画面フレームのコンポーネント名を集めるため)。
+ * mask を渡すと、元画像を出さず、png と SVG の中の画像を塗りつぶす
  */
 export async function dump(
   target: DumpTarget,
   screenshotScale: number,
-  images: ImagesMode = DEFAULT_IMAGES_MODE
+  images: ImagesMode = DEFAULT_IMAGES_MODE,
+  mask?: ImageMask
 ): Promise<DumpOutcome> {
   const plan = planDump(target.roots, sortInDocumentOrder);
   const empty = emptyMessage(plan, target.source);
@@ -238,6 +260,8 @@ export async function dump(
     out.warnings.push(`パスが長い (${long.length} 文字): ${long.path}`);
   }
   const imageHashes = new Set<string>();
+  /** いま読んでいる画面フレームが、画像を描きうるか */
+  let rasterSeen = false;
   const resolver = new Resolver((message) => out.warnings.push(message));
   const ctx: SerializeContext = {
     mixed: figma.mixed,
@@ -282,6 +306,9 @@ export async function dump(
     registerImage: (hash) => {
       imageHashes.add(hash);
     },
+    registerRaster: () => {
+      rasterSeen = true;
+    },
     warn: (message) => {
       out.warnings.push(message);
     },
@@ -309,7 +336,15 @@ export async function dump(
         target === scene
           ? target
           : { id: target.id, name: `${target.name} (${scene.name} ${scene.id} の元のコンポーネント)` };
-      const path = recordSvg(out, label, await fetchBytes(() => target.exportAsync({ format: "SVG" })));
+      const path = recordSvg(
+        out,
+        label,
+        await fetchBytes(async () =>
+          mask === undefined
+            ? target.exportAsync({ format: "SVG" })
+            : utf8Encode(mask.maskSvg(await target.exportAsync({ format: "SVG_STRING" })))
+        )
+      );
       resolver.svgs.set(target.id, path);
       return path;
     };
@@ -325,11 +360,14 @@ export async function dump(
   };
 
   const frameComponents = new Map<string, FrameComponent>();
+  const maskedFrames: string[] = [];
 
   // 画面フレームは構造 JSON と PNG を拡張子違いの同じパスに置き、index.json から引けるようにする
   for (let i = 0; i < frames.length; i += 1) {
     const frame = frames[i];
+    rasterSeen = false;
     const dumped = await serialize(frame.node);
+    const masked = mask !== undefined && rasterSeen ? mask : undefined;
     if (contents.structure) out.entries.push(jsonEntry(frame.json, buildFrameJson(frame, dumped)));
     const component = frameComponentOf(dumped);
     if (component !== undefined) frameComponents.set(frame.id, component);
@@ -342,13 +380,16 @@ export async function dump(
       }
       // 枠 (width × height) の範囲で書き出し、png の左上を枠の左上に合わせる (座標で png を指せるようにする)
       const shot = await fetchBytes(() =>
-        node.exportAsync({
-          format: "PNG",
-          useAbsoluteBounds: true,
-          constraint: { type: "SCALE", value: screenshotScale },
-        })
+        masked !== undefined
+          ? maskedPng(frame, screenshotScale, masked)
+          : node.exportAsync({
+              format: "PNG",
+              useAbsoluteBounds: true,
+              constraint: { type: "SCALE", value: screenshotScale },
+            })
       );
       recordScreenshot(out, frame, shot);
+      if (masked !== undefined && out.writtenPngs.has(frame.png)) maskedFrames.push(frame.id);
     }
     postProgress("frames", i + 1, frames.length, frame.name);
   }
@@ -374,7 +415,7 @@ export async function dump(
     : [];
 
   // image fill の元画像。index.json の assets で imageRef → ZIP 内パスを引けるようにする
-  const hashes = contents.assets ? Array.from(imageHashes) : [];
+  const hashes = contents.assets && mask === undefined ? Array.from(imageHashes) : [];
   for (let i = 0; i < hashes.length; i += 1) {
     const hash = hashes[i];
     let result: FetchResult | null;
@@ -398,6 +439,7 @@ export async function dump(
       scope,
       screenshotScale,
       images,
+      maskedFrames: mask === undefined ? undefined : maskedFrames,
       warnings: out.warnings,
     },
     out.writtenPngs,
@@ -425,6 +467,7 @@ export async function dump(
         screenshotCount: out.writtenPngs.size,
         screenshotScale,
         images,
+        maskedCount: mask === undefined ? undefined : maskedFrames.length,
         sectionCount: sections.length,
         assetCount: out.writtenAssets.size,
         zipBytes: zip.length,

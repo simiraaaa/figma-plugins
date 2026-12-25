@@ -989,3 +989,63 @@ test("色の値は同じでも範囲ごとに塗りの変数が違うテキス�
   );
   assert.equal(mixed.variables, undefined, "塗りが混在するテキストに、paint と揃わない fills の配列を出した");
 });
+
+/** 画像を描きうるものに出会ったか */
+async function drawsRaster(input: Record<string, unknown>): Promise<boolean> {
+  const { ctx } = makeCtx();
+  let seen = false;
+  ctx.registerRaster = () => {
+    seen = true;
+  };
+  await serializeNode({ id: "1:1", name: "n", ...input }, ctx, "NONE");
+  return seen;
+}
+
+test("負例: 画像を描きうる塗り・効果・ノードと、知らない種類は、深い子や文字の一部でも知らせる", async () => {
+  const image = { type: "IMAGE", imageHash: "aa", scaleMode: "FILL" };
+  const child = (node: Record<string, unknown>) => ({
+    type: "FRAME",
+    children: [{ id: "1:2", name: "group", type: "GROUP", children: [{ id: "1:3", name: "leaf", ...node }] }],
+  });
+  const cases: Record<string, Record<string, unknown>> = {
+    "画像の塗り": { type: "FRAME", fills: [solid(1, 1, 1), image] },
+    "画像の線": { type: "RECTANGLE", strokes: [image] },
+    "動画の塗り": { type: "RECTANGLE", fills: [{ type: "VIDEO", videoHash: "v" }] },
+    "パターンの塗り": { type: "RECTANGLE", fills: [{ type: "PATTERN", sourceNodeId: "9:9" }] },
+    "シェーダーの塗り": { type: "RECTANGLE", fills: [{ type: "SHADER" }] },
+    "知らない塗り": { type: "RECTANGLE", fills: [{ type: "FUTURE_PAINT" }] },
+    "部分ごとに塗りの違うベクター": { type: "VECTOR", fills: MIXED },
+    "知らない効果": { type: "FRAME", effects: [{ type: "SHADER" }] },
+    "知らないノード": { type: "WIDGET" },
+    "深い子の画像": child({ type: "RECTANGLE", fills: [image] }),
+    "文字の一部の画像": child({
+      type: "TEXT",
+      characters: "ab",
+      fills: MIXED,
+      getStyledTextSegments: () => [
+        { characters: "a", fills: [solid(0, 0, 0)] },
+        { characters: "b", fills: [image] },
+      ],
+    }),
+  };
+  for (const [label, input] of Object.entries(cases)) assert.equal(await drawsRaster(input), true, label);
+});
+
+test("単色・グラデーション・影・非表示の画像だけなら、画像を描きうるとは知らせない", async () => {
+  const cases: Record<string, Record<string, unknown>> = {
+    "単色とグラデーション": {
+      type: "FRAME",
+      fills: [solid(1, 1, 1), { type: "GRADIENT_LINEAR", gradientStops: [] }],
+      effects: [{ type: "DROP_SHADOW" }, { type: "BACKGROUND_BLUR" }],
+    },
+    "非表示の画像の塗り": { type: "FRAME", fills: [{ type: "IMAGE", imageHash: "aa", visible: false }] },
+    "非表示の効果": { type: "FRAME", effects: [{ type: "SHADER", visible: false }] },
+    "色が部分ごとに違う文字": {
+      type: "TEXT",
+      characters: "ab",
+      fills: MIXED,
+      getStyledTextSegments: () => [{ characters: "ab", fills: [solid(0, 0, 0)] }],
+    },
+  };
+  for (const [label, input] of Object.entries(cases)) assert.equal(await drawsRaster(input), false, label);
+});

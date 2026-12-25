@@ -41,6 +41,11 @@ export interface SerializeContext {
   exportSvg?: SvgExporter;
   /** image fill の imageRef を収集する (bytes の取得と書き出しは呼び出し側) */
   registerImage(hash: string): void;
+  /**
+   * 画像を描きうるもの (画像・動画・パターンの塗りなど) に出会ったことを知らせる。
+   * 知らない種類も、画像を描くかもしれないので知らせる
+   */
+  registerRaster?(): void;
   /** 中止せずに続行した失敗を、利用者に見える warning として残す */
   warn(message: string): void;
 }
@@ -295,6 +300,7 @@ function serializePaint(paint: Record<string, unknown>, ctx: SerializeContext): 
       : undefined;
     return prune({ type, opacity, stops });
   }
+  ctx.registerRaster?.();
   if (type === "IMAGE") {
     if (typeof paint.imageHash === "string") ctx.registerImage(paint.imageHash);
     return prune({
@@ -723,6 +729,43 @@ function isSvgTarget(status: VectorStatus): boolean {
 }
 
 // ---------------------------------------------------------------------------
+// 画像を描きうるノード
+// ---------------------------------------------------------------------------
+
+/** 塗りと効果のほかに画像を描かないノード */
+const NON_RASTER_NODE_TYPES: ReadonlySet<string> = new Set([
+  ...SHAPE_TYPES,
+  ...VECTOR_CONTAINER_TYPES,
+  "COMPONENT_SET",
+  "SECTION",
+  "SLICE",
+  "SLOT",
+  "TEXT",
+  "TEXT_PATH",
+  "TRANSFORM_GROUP",
+]);
+const NON_RASTER_EFFECT_TYPES: ReadonlySet<unknown> = new Set([
+  "DROP_SHADOW",
+  "INNER_SHADOW",
+  "LAYER_BLUR",
+  "BACKGROUND_BLUR",
+  "NOISE",
+  "TEXTURE",
+  "GLASS",
+]);
+
+/** 塗り 1 つずつは serializePaint が見るので、そこを通らないものだけを見る */
+function mayDrawRasterBesidesPaints(node: AnyNode, ctx: SerializeContext): boolean {
+  if (!NON_RASTER_NODE_TYPES.has(node.type)) return true;
+  // 文字の塗りの混在は textSegments に展開されて serializePaint を通る。ベクターの面ごとの塗りは読んでいない
+  if (node.type !== "TEXT" && (node.fills === ctx.mixed || node.strokes === ctx.mixed)) return true;
+  return (
+    Array.isArray(node.effects) &&
+    node.effects.some((e: Record<string, unknown>) => e.visible !== false && !NON_RASTER_EFFECT_TYPES.has(e.type))
+  );
+}
+
+// ---------------------------------------------------------------------------
 // ノード本体
 // ---------------------------------------------------------------------------
 
@@ -898,6 +941,7 @@ async function serializeTree(
   if (propertyRefs !== undefined) out.propertyRefs = propertyRefs;
 
   const hasAutoLayout = serializeGeometry(node, out, ctx, parentLayout);
+  if (mayDrawRasterBesidesPaints(node, ctx)) ctx.registerRaster?.();
   serializeAppearance(node, out, ctx);
 
   if (node.type === "TEXT") {

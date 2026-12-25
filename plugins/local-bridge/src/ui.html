@@ -23,6 +23,8 @@
   #dev-log { white-space: pre-wrap; margin: 4px 0 0; max-height: 300px; overflow: auto; }
   #dev-token { font: 11px/1.5 "SF Mono", Menlo, monospace; background: #f5f5f5; border-radius: 4px; padding: 2px 6px; word-break: break-all; }
   .dev-run-actions { margin: 6px 0 0; }
+  .check { display: flex; align-items: center; gap: 6px; }
+  .check input { margin: 0; }
 </style>
 </head>
 <body>
@@ -43,6 +45,9 @@
       <button id="copy-run">AI に渡す文をコピー</button>
       <button id="renew-token">合言葉を作り直す</button>
     </div>
+    <h2>画像</h2>
+    <label class="check"><input type="checkbox" id="hide-images"> AI に画像を渡さない</label>
+    <div class="meta">オンのあいだ、このファイルの書き出しでは写真などの画像を灰色に塗りつぶし、元の画像も渡さない。画像を取り出す script も実行しない。前に書き出した画像は消えない。</div>
     <h2>記録</h2>
     <div id="dev-log"></div>
   </div>
@@ -252,6 +257,29 @@ async function devPost(route, request, body) {
   }
 }
 
+/**
+ * 本体から届いた SVG (画像は塗りつぶし済み) を png にして返す。
+ * blob: の URL から描くと、foreignObject (背景ぼかしなど) を含む SVG で canvas を読み出せなくなるので、data: の URL にする
+ */
+async function rasterize({ id, svg, width, height }) {
+  const reply = { type: "rasterized", id };
+  try {
+    const image = new Image();
+    image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    canvas.getContext("2d").drawImage(image, 0, 0, width, height);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (blob === null) throw new Error(`大きすぎて描けない (${width} × ${height})`);
+    reply.bytes = new Uint8Array(await blob.arrayBuffer());
+  } catch (e) {
+    reply.error = failureDetail(e);
+  }
+  parent.postMessage({ pluginMessage: reply }, "*");
+}
+
 async function devSend(request, outcome) {
   if (outcome.type === "dev-result") {
     const zip = outcome.payload.zip;
@@ -269,7 +297,8 @@ async function devSend(request, outcome) {
     }
     const m = outcome.payload.meta;
     devLog(
-      `#${request.seq} を送った: 画面フレーム ${m.frameCount} 枚・ZIP ${(m.zipBytes / 1024).toFixed(0)} KB・警告 ${m.warnings.length} 件`
+      `#${request.seq} を送った: 画面フレーム ${m.frameCount} 枚・ZIP ${(m.zipBytes / 1024).toFixed(0)} KB・警告 ${m.warnings.length} 件` +
+        (m.maskedCount === undefined ? "" : `・画像を塗りつぶした画面 ${m.maskedCount} 枚`)
     );
     return true;
   }
@@ -423,9 +452,25 @@ onmessage = (event) => {
     };
     document.getElementById("dev-file").textContent = `${devFile.name} (fileKey: ${devFile.key}・画面: ${devFile.session})`;
     document.getElementById("dev").hidden = false;
+    document.getElementById("hide-images").checked = msg.imagesHidden;
     askToken(false).then(showRunToken);
     setStatus("依頼を待っている");
     localBridge();
+    return;
+  }
+  if (msg.type === "rasterize") {
+    rasterize(msg);
+    return;
+  }
+  if (msg.type === "images-hidden") {
+    const box = document.getElementById("hide-images");
+    box.checked = msg.hidden;
+    box.disabled = false;
+    devLog(
+      msg.error === undefined
+        ? `AI に画像を${msg.hidden ? "渡さない" : "渡す"}ようにした (次の依頼から)`
+        : `画像の設定を変えられなかった: ${msg.error}`
+    );
     return;
   }
   if (msg.type === "token") {
@@ -447,6 +492,12 @@ onmessage = (event) => {
     // 小さくしていても、エラーの理由が見えるよう広げる
     setCompact(false);
   }
+};
+
+document.getElementById("hide-images").onchange = (event) => {
+  // 保存できたかが返るまで、続けて切り替えさせない
+  event.target.disabled = true;
+  parent.postMessage({ pluginMessage: { type: "images-hidden-set", hidden: event.target.checked } }, "*");
 };
 
 document.getElementById("toggle-size").onclick = () => {
