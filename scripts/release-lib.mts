@@ -4,6 +4,7 @@
  * 梱包リストは manifest.json の参照 (main / ui) から導出する。
  * 梱包側と manifest に同じパスを二重定義すると、片方だけ変えたとき
  * 「開ける zip だが Figma で動かない」配布物が通るため。
+ * LICENSE は manifest に載らないので、呼び出し側が渡すパスから足す。
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -42,25 +43,30 @@ export function releaseManifest(manifest: Record<string, unknown>): Record<strin
   return out;
 }
 
-/** manifest.json とそれが参照する main / ui を zip エントリとして返す (参照先が無ければ throw) */
-export function pluginZipEntries(pluginDir: string, name: string): ZipEntry[] {
+/** manifest.json・それが参照する main / ui・LICENSE を zip エントリとして返す (どれかが読めなければ throw) */
+export function pluginZipEntries(pluginDir: string, name: string, licenseFile: string): ZipEntry[] {
   const manifest = JSON.parse(
     readFileSync(path.join(pluginDir, "manifest.json"), "utf8")
   ) as Record<string, unknown>;
   if (typeof manifest.main !== "string" || typeof manifest.ui !== "string") {
     throw new Error(`${name}/manifest.json に main / ui の参照が無い`);
   }
-  const manifestEntry: ZipEntry = {
-    name: `${name}/manifest.json`,
-    data: new TextEncoder().encode(JSON.stringify(releaseManifest(manifest), null, 2) + "\n"),
-  };
-  return [manifestEntry, ...[manifest.main, manifest.ui].map((rel) => {
-    let data: Uint8Array;
+  const packed = (file: string, label: string, hint = ""): Uint8Array => {
     try {
-      data = new Uint8Array(readFileSync(path.join(pluginDir, rel)));
+      return new Uint8Array(readFileSync(file));
     } catch {
-      throw new Error(`${name} の梱包対象が読めない: ${rel} (ビルド済みか確認する)`);
+      throw new Error(`${name} の梱包対象が読めない: ${label}${hint}`);
     }
-    return { name: `${name}/${rel}`, data };
-  })];
+  };
+  return [
+    {
+      name: `${name}/manifest.json`,
+      data: new TextEncoder().encode(JSON.stringify(releaseManifest(manifest), null, 2) + "\n"),
+    },
+    ...[manifest.main, manifest.ui].map((rel) => ({
+      name: `${name}/${rel}`,
+      data: packed(path.join(pluginDir, rel), rel, " (ビルド済みか確認する)"),
+    })),
+    { name: `${name}/LICENSE`, data: packed(licenseFile, licenseFile) },
+  ];
 }

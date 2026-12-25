@@ -78,7 +78,7 @@ npm run typecheck    # tsc --noEmit (プラグイン本体とテストの両方)
 
 npm を使わない人に配るときは、[Releases](https://github.com/simiraaaa/figma-plugins/releases)
 の zip (`structure-dump-plugin.zip` / `component-spec-plugin.zip`) を渡す。
-zip は manifest.json + ビルド済み code.js + ui.html の 3 点セット。
+zip の中身は manifest.json・ビルド済みの code.js・ui.html・LICENSE の 4 つ。
 受け取り側の手順は [component-spec の INSTALL.md](plugins/component-spec/INSTALL.md) を参照
 (structure-dump も同じ手順。フォルダ名を読み替える)。
 

@@ -5,6 +5,9 @@
   "type": "module",
   "description": "General-purpose Figma plugins: structure-dump (structure JSON + screenshots ZIP export) and component-spec (variant/props spec export)",
   "license": "MIT",
+  "engines": {
+    "node": "^22.18.0 || >=23.6.0"
+  },
   "scripts": {
     "build": "npm run build:dump && npm run build:spec",
     "build:dump": "esbuild plugins/structure-dump/src/code.ts --bundle --loader:.md=text --outfile=plugins/structure-dump/dist/code.js --target=es2017 && npm run build:local-bridge",

@@ -3,7 +3,7 @@
  *
  * CI (GitHub Actions) は供給網リスクを避けるため使わない。実行は手元で、
  * gh CLI の認証で行う。zip はプラグイン自前の buildZip (無圧縮) で組み立て、
- * 梱包内容は manifest.json の参照から導出する (scripts/release-lib.mts)。
+ * 梱包内容は manifest.json の参照から導出し、LICENSE を足す (scripts/release-lib.mts)。
  *
  * 実行: npm run release            (tag 作成と Release 公開まで)
  *       npm run release -- --dry-run (zip 組み立てまで。公開しない)
@@ -75,7 +75,7 @@ mkdirSync(releaseDir, { recursive: true });
 
 const assets: string[] = [];
 for (const name of ["structure-dump", "component-spec"]) {
-  const zip = buildZip(pluginZipEntries(path.join(root, "plugins", name), name));
+  const zip = buildZip(pluginZipEntries(path.join(root, "plugins", name), name, path.join(root, "LICENSE")));
   const zipPath = path.join(releaseDir, `${name}-plugin.zip`);
   writeFileSync(zipPath, zip);
   assets.push(zipPath);
