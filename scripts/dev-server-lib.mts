@@ -1122,6 +1122,13 @@ export function createDevServer(options: DevServerOptions): DevServerHandler {
       send(res, 403, { error: `この Origin からは受けない: ${origin}` });
       return;
     }
+    // サイトの no-cors の GET とページの移動には Origin が付かず、上の検査を通る。受けるとサイトがそのファイルの持ち主になり、
+    // 本物の Local Bridge が締め出される。プラグインの fetch は cors で来る (curl はこの見出しを付けない)
+    const fetchMode = req.headers["sec-fetch-mode"];
+    if (route === "GET /next" && fetchMode !== undefined && fetchMode !== "cors") {
+      send(res, 403, { error: `プラグインの fetch でない送信は受けない (Sec-Fetch-Mode: ${fetchMode})` });
+      return;
+    }
     if (route === "POST /export") {
       const seconds = secondsParam(url);
       if (seconds === undefined) {

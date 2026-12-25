@@ -2053,6 +2053,39 @@ test("負例: 決着した script の依頼に、あとから届いた結果は�
   }
 });
 
+/** ブラウザが付ける見出しを付けて GET する (fetch は Sec-Fetch-* を上書きできない)。待たされたら "pending" */
+function browserGet(port: number, pathAndQuery: string, headers: Record<string, string>): Promise<number | "pending"> {
+  return new Promise((resolve, reject) => {
+    const req = http.get({ host: "127.0.0.1", port, path: pathAndQuery, headers }, (res) => {
+      res.resume();
+      resolve(res.statusCode ?? 0);
+    });
+    req.on("error", reject);
+    req.setTimeout(200, () => {
+      req.off("error", reject);
+      req.on("error", () => {});
+      req.destroy();
+      resolve("pending");
+    });
+  });
+}
+
+test("負例: ブラウザのサイトが Origin の付かない GET で /next に来ても、Local Bridge として受け入れない", async () => {
+  for (const mode of ["no-cors", "navigate"]) {
+    const { port, close } = await startServer();
+    try {
+      const site = { "Sec-Fetch-Mode": mode, "Sec-Fetch-Site": "cross-site" };
+      const query = (launch: string, session: string) => `/next?file=${FILE}&name=x&launch=${launch}&session=${session}`;
+      assert.equal(await browserGet(port, query("site", "1"), site), 403, `Sec-Fetch-Mode: ${mode} の /next を受けた`);
+      // サイトが持ち主になっていれば、別の画面として 409 で締め出される
+      const plugin = { Origin: "null", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Site": "cross-site" };
+      assert.equal(await browserGet(port, query("real", "2"), plugin), "pending", "本物の Local Bridge が締め出された");
+    } finally {
+      close();
+    }
+  }
+});
+
 test("負例: ブラウザのサイトからの送信と、AI 側の口への Origin 付きの送信は、依頼を受けずに断る", async () => {
   const { base, port, outDir, close } = await startServer();
   try {
