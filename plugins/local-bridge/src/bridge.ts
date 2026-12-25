@@ -104,6 +104,13 @@ async function hidesImages(fileKey: string, shown: boolean, imagesLocked: boolea
   return shown || stored;
 }
 
+/** 起動した版の、メニューに出る名前と manifest。固定の版の人を、画像を渡せるふつうの版へ案内しないために分ける */
+function selfOf(imagesLocked: boolean): { name: string; manifest: string } {
+  return imagesLocked
+    ? { name: "Local Bridge (画像マスク固定)", manifest: "plugins/local-bridge-masked/manifest.json" }
+    : { name: "Local Bridge", manifest: "plugins/local-bridge/manifest.json" };
+}
+
 /** 小さくしたかは残さず、開くたびに広げた大きさで始める */
 const UI_SIZE = { width: 480, height: 600 };
 const UI_COMPACT_SIZE = { width: 200, height: 32 };
@@ -114,6 +121,7 @@ const UI_COMPACT_SIZE = { width: 200, height: 32 };
  */
 async function runLocalBridge(imagesLocked: boolean): Promise<void> {
   figma.showUI(__html__, UI_SIZE);
+  const self = selfOf(imagesLocked);
   // dev サーバーは依頼をファイル (fileKey) ごとに振り分けるので、自分のファイルを名乗れなければつながない。
   // 開発用プラグインの figma.fileKey は、manifest の enablePrivatePluginApi が無いと取れない
   const fileKey = figma.fileKey;
@@ -122,7 +130,7 @@ async function runLocalBridge(imagesLocked: boolean): Promise<void> {
       type: "error",
       message:
         "このファイルの fileKey が取れないので、dev サーバーにつながない。\n" +
-        "Figma で プラグイン → 開発 → マニフェストからプラグインをインポート… から plugins/local-bridge/manifest.json を取り込み直し、Local Bridge を開き直す",
+        `Figma で プラグイン → 開発 → マニフェストからプラグインをインポート… から ${self.manifest} を取り込み直し、${self.name} を開き直す`,
     });
     return;
   }
@@ -133,8 +141,8 @@ async function runLocalBridge(imagesLocked: boolean): Promise<void> {
       type: "error",
       message:
         "この画面の sessionId が取れないので、dev サーバーにつながない。\n" +
-        "Local Bridge を閉じて開き直す (manifest の currentuser の権限は、ホットリロードでは効かない)。" +
-        "それでも出るなら、Figma で プラグイン → 開発 → マニフェストからプラグインをインポート… から plugins/local-bridge/manifest.json を取り込み直す",
+        `${self.name} を閉じて開き直す (manifest の currentuser の権限は、ホットリロードでは効かない)。` +
+        `それでも出るなら、Figma で プラグイン → 開発 → マニフェストからプラグインをインポート… から ${self.manifest} を取り込み直す`,
     });
     return;
   }

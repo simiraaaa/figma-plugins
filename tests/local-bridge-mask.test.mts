@@ -8,9 +8,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { createContext, runInContext } from "node:vm";
 import { buildSync } from "esbuild";
 // 実行するのは esbuild 産物、型は同じソースから取る(産物側は型を持たない)
 import * as maskDist from "../plugins/local-bridge/dist/mask.mjs";
@@ -336,7 +337,8 @@ interface UiMessage extends Record<string, unknown> {
 async function startLocalBridge(
   storage: Map<string, unknown>,
   getAsync = async (key: string) => storage.get(key),
-  plugin = "local-bridge"
+  plugin = "local-bridge",
+  figmaOverrides: Record<string, unknown> = {}
 ) {
   const { target } = setup();
   const figma = (globalThis as unknown as { figma: Record<string, unknown> }).figma;
@@ -359,6 +361,7 @@ async function startLocalBridge(
       deleteAsync: async (key: string) => void storage.delete(key),
       keysAsync: async () => [...storage.keys()],
     },
+    ...figmaOverrides,
   });
   (globalThis as { __html__?: string }).__html__ = "";
   const built = buildSync({
@@ -460,6 +463,46 @@ test("負例: 画像マスク固定の版は、画面の印や保存した設定
   // ふつうの版は、外せないと画面に伝えない
   const normal = await startLocalBridge(new Map());
   assert.equal(normal.started.find((m) => m.type === "dev-start")?.imagesLocked, false);
+});
+
+test("負例: 始められないときの案内は、起動した版の manifest と名前だけを挙げる (固定の版から、画像を渡せる版へ誘導しない)", async () => {
+  const manifestOf = (plugin: string) => `plugins/${plugin}/manifest.json`;
+  for (const plugin of ["local-bridge", "local-bridge-masked"]) {
+    const { name } = JSON.parse(readFileSync(path.join(root, manifestOf(plugin)), "utf8")) as { name: string };
+    for (const missing of [{ fileKey: undefined }, { currentUser: null }]) {
+      const { started } = await startLocalBridge(new Map(), undefined, plugin, missing);
+      const message = started.find((m) => m.type === "error")?.message as string;
+      assert.deepEqual(message.match(/plugins\/[a-z-]+\/manifest\.json/g), [manifestOf(plugin)], message);
+      assert.ok(message.includes(`${name} を`), message);
+    }
+  }
+});
+
+test("負例: 画面のチェックは、画像マスク固定の版では押せず「外せない」と出す。ふつうの版では押せて、出さない", () => {
+  const html = readFileSync(path.join(root, "plugins/local-bridge/src/ui.html"), "utf8");
+  const script = /<script>([\s\S]*)<\/script>/.exec(html)?.[1] as string;
+  for (const imagesLocked of [true, false]) {
+    const elements = new Map<string, Record<string, unknown>>();
+    const element = (id: string) => {
+      if (!elements.has(id)) elements.set(id, { textContent: "" });
+      return elements.get(id);
+    };
+    const context = createContext({
+      document: { getElementById: element },
+      parent: { postMessage: () => {} },
+      crypto,
+      AbortSignal,
+      fetch: () => new Promise(() => {}),
+      setInterval: () => 0,
+    }) as { onmessage: (event: unknown) => void };
+    runInContext(script, context);
+    context.onmessage({
+      data: { pluginMessage: { type: "dev-start", fileKey: "k", fileName: "f", session: "7", imagesHidden: true, imagesLocked } },
+    });
+    assert.equal(element("hide-images")?.checked, true);
+    assert.equal(element("hide-images")?.disabled, imagesLocked);
+    assert.equal(element("hide-images-locked")?.hidden, !imagesLocked);
+  }
 });
 
 test("負例: 画像を渡さない設定を読めなければ、書き出さずに理由を返す", async () => {

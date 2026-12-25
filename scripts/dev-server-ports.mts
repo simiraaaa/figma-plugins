@@ -85,7 +85,7 @@ export function notStartedMessage(outcome: Exclude<CandidateOutcome, { kind: "li
   return (
     `候補のポート ${outcome.ports.join("・")} がどれも、dev サーバーとして答えない相手 (別のアプリか、答えられなくなった dev サーバー) に使われている。` +
     "どれかを空けるか、候補を変える " +
-    "(scripts/dev-server-lib.mts の DEV_PORTS・plugins/local-bridge/manifest.json の devAllowedDomains・plugins/local-bridge/src/ui.html の DEV_PORTS をそろえて変え、Local Bridge を起動し直す)"
+    "(scripts/dev-server-lib.mts の DEV_PORTS・plugins/local-bridge/manifest.json と plugins/local-bridge-masked/manifest.json の devAllowedDomains・plugins/local-bridge/src/ui.html の DEV_PORTS をそろえて変え、npm run build:local-bridge を実行して Local Bridge を起動し直す)"
   );
 }
 

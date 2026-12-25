@@ -39,7 +39,7 @@
     <div>このファイル: <span id="dev-file"></span></div>
     <div class="meta">dev サーバーのこのファイル宛ての依頼を待ち、Structure Dump と同じ書き出しをして ZIP を送る。プラグインのコードを build し直すと、このファイル宛ての最後の書き出しの依頼をもう一度書き出す。</div>
     <h2>script の実行</h2>
-    <div class="meta">合言葉を渡した AI は、Plugin API の script でこのファイルを読み書きできる。合言葉はこのファイル専用で、ほかのファイルでは使えない。渡すのは、実行を任せる AI のセッションだけにする。AI に渡す文には、このファイルの名前と fileKey が入る。「合言葉を作り直す」は、ほかのタブのファイルの合言葉も無効にする。</div>
+    <div class="meta">合言葉を渡した AI は、Plugin API の script でこのファイルを読み書きできる。合言葉はこのファイル専用で、ほかのファイルでは使えない。渡すのは、実行を任せる AI のセッションだけにする。AI に渡す文には、このファイルの名前と fileKey が入る。「合言葉を作り直す」は、ほかのタブのファイルの合言葉も無効にする (ふつうの版と画像マスク固定の版は合言葉が別なので、それぞれで作り直す)。</div>
     <div>合言葉: <span id="dev-token"></span></div>
     <div class="dev-run-actions">
       <button id="copy-run">AI に渡す文をコピー</button>
@@ -555,7 +555,7 @@ document.getElementById("copy-run").onclick = async () => {
 document.getElementById("renew-token").onclick = async () => {
   if (stopped) return;
   showRunToken(await askToken(true));
-  devLog("合言葉を作り直した。前の合言葉の付いた script は、どのファイルでも実行しない (ほかのタブでは、渡す文をコピーし直すと新しい合言葉ができる)");
+  devLog("合言葉を作り直した。この版で渡した前の合言葉の付いた script は、どのファイルでも実行しない (ほかのタブでは、渡す文をコピーし直すと新しい合言葉ができる)");
 };
 </script>
 </body>

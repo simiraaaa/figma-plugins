@@ -197,7 +197,7 @@ export async function runScript(input: RunInput): Promise<string> {
   }
   if (TOUCHES_STORAGE.test(input.code)) {
     return failure(
-      "プラグインの保存場所 (figma.clientStorage) に触る script は、どのファイルでも実行していない (全ファイルの合言葉と画像の設定を置いているため)。合言葉と画像の設定は、人が Local Bridge の画面で変える"
+      "プラグインの保存場所 (figma.clientStorage) に触る script は、どのファイルでも実行していない (全ファイルの合言葉と画像の設定を置いているため)。変えたいものがあれば人に頼む"
     );
   }
   let hidden: boolean;
