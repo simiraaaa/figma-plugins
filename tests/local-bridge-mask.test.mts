@@ -478,7 +478,7 @@ test("負例: 始められないときの案内は、起動した版の manifest
   }
 });
 
-test("負例: 画面のチェックは、画像マスク固定の版では押せず「外せない」と出す。ふつうの版では押せて、出さない", () => {
+test("負例: 画面のチェックは、画像マスク固定の版では押せず「外せない」と出す。ふつうの版では押せて、出さない。渡す文には、起動した版の名前が入る", async () => {
   const html = readFileSync(path.join(root, "plugins/local-bridge/src/ui.html"), "utf8");
   const script = /<script>([\s\S]*)<\/script>/.exec(html)?.[1] as string;
   for (const imagesLocked of [true, false]) {
@@ -496,9 +496,12 @@ test("負例: 画面のチェックは、画像マスク固定の版では押せ
       setInterval: () => 0,
     }) as { onmessage: (event: unknown) => void };
     runInContext(script, context);
-    context.onmessage({
-      data: { pluginMessage: { type: "dev-start", fileKey: "k", fileName: "f", session: "7", imagesHidden: true, imagesLocked } },
-    });
+    const plugin = imagesLocked ? "local-bridge-masked" : "local-bridge";
+    const { name } = JSON.parse(readFileSync(path.join(root, `plugins/${plugin}/manifest.json`), "utf8")) as { name: string };
+    const { started } = await startLocalBridge(new Map(), undefined, plugin);
+    context.onmessage({ data: { pluginMessage: { ...started.find((m) => m.type === "dev-start"), imagesHidden: true } } });
+    runInContext('devServer = "http://localhost:1";', context);
+    assert.match(runInContext('runInstructions("t")', context) as string, new RegExp(`「${name.replace(/[()]/g, "\\$&")}」を頼む`));
     assert.equal(element("hide-images")?.checked, true);
     assert.equal(element("hide-images")?.disabled, imagesLocked);
     assert.equal(element("hide-images-locked")?.hidden, !imagesLocked);

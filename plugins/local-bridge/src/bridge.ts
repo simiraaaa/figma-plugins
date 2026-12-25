@@ -235,6 +235,7 @@ async function runLocalBridge(imagesLocked: boolean): Promise<void> {
     session,
     imagesHidden: imagesLocked || (await imagesHidden(figma.clientStorage, fileKey)),
     imagesLocked,
+    pluginName: self.name,
   });
 }
 
