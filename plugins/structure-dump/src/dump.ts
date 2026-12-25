@@ -8,6 +8,7 @@ import { sortInDocumentOrder } from "../../../shared/nodeOrder";
 import {
   buildVariablesJson,
   DumpNode,
+  mayDrawRaster,
   SerializeContext,
   serializeNode,
   serializeStyle,
@@ -226,13 +227,19 @@ export interface ImageMask {
 
 /** 画像を塗りつぶした SVG から描いた png。Figma の png は画像の中身を含むので、途中で失敗しても使わない */
 async function maskedPng(frame: FramePlan<SceneNode>, scale: number, mask: ImageMask): Promise<Uint8Array> {
-  const svg = await frame.node.exportAsync({
-    format: "SVG_STRING",
-    useAbsoluteBounds: true,
-    svgSimplifyStroke: false,
-  });
   const pixels = (length: number): number => Math.max(1, Math.round(length * scale));
-  return mask.rasterize(mask.maskSvg(svg), pixels(frame.width), pixels(frame.height));
+  try {
+    const svg = await frame.node.exportAsync({
+      format: "SVG_STRING",
+      useAbsoluteBounds: true,
+      svgSimplifyStroke: false,
+    });
+    return await mask.rasterize(mask.maskSvg(svg), pixels(frame.width), pixels(frame.height));
+  } catch (error) {
+    throw new Error(
+      `画像を塗りつぶした png を作れない (画像を含む Figma の png は使わない): ${errorDetail(error)}`
+    );
+  }
 }
 
 /**
@@ -260,8 +267,6 @@ export async function dump(
     out.warnings.push(`パスが長い (${long.length} 文字): ${long.path}`);
   }
   const imageHashes = new Set<string>();
-  /** いま読んでいる画面フレームが、画像を描きうるか */
-  let rasterSeen = false;
   const resolver = new Resolver((message) => out.warnings.push(message));
   const ctx: SerializeContext = {
     mixed: figma.mixed,
@@ -305,9 +310,6 @@ export async function dump(
     },
     registerImage: (hash) => {
       imageHashes.add(hash);
-    },
-    registerRaster: () => {
-      rasterSeen = true;
     },
     warn: (message) => {
       out.warnings.push(message);
@@ -365,9 +367,7 @@ export async function dump(
   // 画面フレームは構造 JSON と PNG を拡張子違いの同じパスに置き、index.json から引けるようにする
   for (let i = 0; i < frames.length; i += 1) {
     const frame = frames[i];
-    rasterSeen = false;
     const dumped = await serialize(frame.node);
-    const masked = mask !== undefined && rasterSeen ? mask : undefined;
     if (contents.structure) out.entries.push(jsonEntry(frame.json, buildFrameJson(frame, dumped)));
     const component = frameComponentOf(dumped);
     if (component !== undefined) frameComponents.set(frame.id, component);
@@ -378,6 +378,7 @@ export async function dump(
       if (overflowsBounds(box, render)) {
         out.warnings.push(`枠の外に描画があり、png は枠で切った: ${frame.name} (${frame.id})`);
       }
+      const masked = mask !== undefined && mayDrawRaster(node, figma.mixed) ? mask : undefined;
       // 枠 (width × height) の範囲で書き出し、png の左上を枠の左上に合わせる (座標で png を指せるようにする)
       const shot = await fetchBytes(() =>
         masked !== undefined

@@ -17,13 +17,13 @@ import {
 import { DEFAULT_SCREENSHOT_SCALE, ImagesMode, parseImagesMode } from "../../structure-dump/src/plan";
 import { maskSvgImages } from "./mask";
 import {
+  changeImagesHidden,
   ensureRunToken,
   exportRefusal,
   imagesHidden,
   renewRunTokens,
   runScript,
   sessionIdOf,
-  setImagesHidden,
 } from "./run";
 
 interface DevRequest {
@@ -81,7 +81,7 @@ function rasterize(svg: string, width: number, height: number): Promise<Uint8Arr
     const id = nextRasterize;
     nextRasterize += 1;
     rasterizeWaits.set(id, ({ bytes, error }) => {
-      if (bytes === undefined) reject(new Error(`画像を塗りつぶした画面を描けない: ${error}`));
+      if (bytes === undefined) reject(new Error(error));
       else resolve(bytes);
     });
     figma.ui.postMessage({ type: "rasterize", id, svg, width, height });
@@ -89,6 +89,13 @@ function rasterize(svg: string, width: number, height: number): Promise<Uint8Arr
 }
 
 const IMAGE_MASK: ImageMask = { maskSvg: maskSvgImages, rasterize };
+
+/** 同じファイルの別の画面で切り替えられることがあるので、依頼ごとに読み、この画面の表示も合わせる */
+async function readImagesHidden(fileKey: string): Promise<boolean> {
+  const hidden = await imagesHidden(figma.clientStorage, fileKey);
+  figma.ui.postMessage({ type: "images-hidden-current", hidden });
+  return hidden;
+}
 
 /** 小さくしたかは残さず、開くたびに広げた大きさで始める */
 const UI_SIZE = { width: 480, height: 600 };
@@ -139,14 +146,8 @@ async function runLocalBridge(): Promise<void> {
       return;
     }
     if (msg.type === "images-hidden-set") {
-      let error: string | undefined;
-      try {
-        await setImagesHidden(figma.clientStorage, fileKey, msg.hidden);
-      } catch (err) {
-        error = failureText(err);
-      }
-      const hidden = error === undefined ? msg.hidden : !msg.hidden;
-      figma.ui.postMessage({ type: "images-hidden", hidden, error });
+      const changed = await changeImagesHidden(figma.clientStorage, fileKey, msg.hidden);
+      figma.ui.postMessage({ type: "images-hidden", hidden: changed.hidden, error: changed.error });
       return;
     }
     if (msg.type === "token-get" || msg.type === "token-renew") {
@@ -158,6 +159,8 @@ async function runLocalBridge(): Promise<void> {
       return;
     }
     if (msg.type === "run-request") {
+      // 設定を読めないときは runScript が断るので、ここでは画面の表示だけを合わせる
+      await readImagesHidden(fileKey).catch(() => undefined);
       const { seq, code, token } = msg.request;
       const body = await runScript({
         code,
@@ -186,9 +189,15 @@ async function runLocalBridge(): Promise<void> {
       });
       return;
     }
+    let hidden: boolean;
     try {
-      // 別のタブで切り替えられることがあるので、依頼ごとに読む。読めなければ書き出さない
-      const hidden = await imagesHidden(figma.clientStorage, fileKey);
+      hidden = await readImagesHidden(fileKey);
+    } catch (err) {
+      const message = `画像を渡さない設定を読めないので書き出していない: ${failureText(err)}`;
+      figma.ui.postMessage({ type: "dev-error", seq: request.seq, message });
+      return;
+    }
+    try {
       const outcome = await dump(
         await devTarget(request.nodeIds),
         request.scale ?? DEFAULT_SCREENSHOT_SCALE,

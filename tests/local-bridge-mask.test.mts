@@ -91,7 +91,14 @@ interface FakeNode extends Record<string, unknown> {
   exported: string[];
 }
 
-function fakeFrame(id: string, name: string, extra: Record<string, unknown>, svg = "<svg/>"): FakeNode {
+/** Figma の png と SVG のファイルには、画像の中身が入るものとする (画像を持たない画面は hasPixels を false にする) */
+function fakeFrame(
+  id: string,
+  name: string,
+  extra: Record<string, unknown>,
+  svg = "<svg/>",
+  hasPixels = true
+): FakeNode {
   const node: FakeNode = {
     id,
     name,
@@ -112,22 +119,24 @@ function fakeFrame(id: string, name: string, extra: Record<string, unknown>, svg
     exportAsync: async (settings: { format: string }) => {
       node.exported.push(settings.format);
       if (settings.format === "SVG_STRING") return svg;
-      return bytes(`${settings.format}:${name}:${SECRET}`);
+      return bytes(`${settings.format}:${name}${hasPixels ? `:${SECRET}` : ""}`);
     },
     ...extra,
   };
   return node;
 }
 
+const WHITE = { type: "SOLID", color: { r: 1, g: 1, b: 1 } };
+const IMAGE = { type: "IMAGE", imageHash: "hash1", scaleMode: "FILL" };
+
 /** 画像の塗りを持つ画面・持たない画面・線の絵に画像が混ざったアイコンの画面を書き出す */
 function setup() {
-  const image = { type: "IMAGE", imageHash: "hash1", scaleMode: "FILL" };
-  const photo = fakeFrame("1:1", "Photo", { fills: [image] }, `<svg><image width="9" height="9" href="${DATA}"/><path d="M1 1"/></svg>`);
-  const plain = fakeFrame("1:2", "Plain", { fills: [{ type: "SOLID", color: { r: 1, g: 1, b: 1 } }] });
+  const photo = fakeFrame("1:1", "Photo", { fills: [IMAGE] }, `<svg><image width="9" height="9" href="${DATA}"/><path d="M1 1"/></svg>`);
+  const plain = fakeFrame("1:2", "Plain", { fills: [WHITE] }, "<svg/>", false);
   const icon = fakeFrame(
     "2:1",
     "icon",
-    { type: "VECTOR", strokes: [image] },
+    { type: "VECTOR", strokes: [IMAGE] },
     `<svg><image width="7" height="7" href="${DATA}"/></svg>`
   );
   // 文字も置く (図形だけの枠は、枠ごと 1 つの SVG になる)
@@ -167,6 +176,13 @@ function filesOf(outcome: Awaited<ReturnType<DumpFn>>): Map<string, string> {
   return new Map(Object.entries(files));
 }
 
+function assertNoSecret(files: Map<string, string>): void {
+  for (const [name, text] of files) assert.equal(text.includes(SECRET), false, `${name} に画像の中身が入っている`);
+}
+
+const MASK = { maskSvg: maskSvgImages, rasterize: async (svg: string) => bytes(`drawn:${svg}`) };
+const indexOf = (files: Map<string, string>) => JSON.parse(files.get("index.json") as string);
+
 test("負例: 画像を渡さない書き出しでは、元画像・画面の png・アイコンの SVG のどこにも画像の中身が入らない", async () => {
   const { photo, plain, withIcon, target, imageReads } = setup();
   const drawn: { svg: string; width: number; height: number }[] = [];
@@ -179,10 +195,7 @@ test("負例: 画像を渡さない書き出しでは、元画像・画面の pn
       },
     })
   );
-  const plainPng = files.get("Plain.1-2.png");
-  for (const [name, text] of files) {
-    if (name !== "Plain.1-2.png") assert.equal(text.includes(SECRET), false, `${name} に画像の中身が入っている`);
-  }
+  assertNoSecret(files);
   assert.equal(imageReads(), 0, "元画像を読んだ");
   assert.equal([...files.keys()].some((name) => /^assets\/[^/]+$/.test(name)), false);
   // 画像を含む画面は Figma の png を 1 度も作らず、塗りつぶした SVG から描く。大きさは枠 × 倍率
@@ -193,7 +206,7 @@ test("負例: 画像を渡さない書き出しでは、元画像・画面の pn
   assert.equal(files.get("assets/svg/2-1.svg"), '<svg><rect fill="#c8c8c8" width="7" height="7"/></svg>');
   // 画像の無い画面は、これまでどおり Figma の png
   assert.deepEqual(plain.exported, ["PNG"]);
-  assert.equal(plainPng, `PNG:Plain:${SECRET}`);
+  assert.equal(files.get("Plain.1-2.png"), "PNG:Plain");
   const index = JSON.parse(files.get("index.json") as string);
   assert.deepEqual(index.meta.maskedFrames, ["1:1", "1:3"]);
   assert.deepEqual(index.assets, {});
@@ -212,9 +225,76 @@ test("負例: 描画に失敗した画面は、Figma の png に落とさず、p
   assert.deepEqual(photo.exported, ["SVG_STRING"]);
   assert.equal(files.has("Photo.1-1.png"), false);
   const index = JSON.parse(files.get("index.json") as string);
-  assert.ok(index.meta.warnings.includes("スクリーンショット失敗: Photo (1:1): 描けない"), index.meta.warnings.join("\n"));
+  assert.ok(
+    index.meta.warnings.includes(
+      "スクリーンショット失敗: Photo (1:1): 画像を塗りつぶした png を作れない (画像を含む Figma の png は使わない): 描けない"
+    ),
+    index.meta.warnings.join("\n")
+  );
   assert.deepEqual(index.meta.maskedFrames, []);
+  const entries = index.frames as { id: string; png?: string }[];
+  assert.equal(entries.find((entry) => entry.id === "1:1")?.png, undefined, "書いていない png を index.json が指している");
   assert.equal(files.has("Plain.1-2.png"), true);
+});
+
+test("負例: ベクターの SVG を塗りつぶせなければ、元の SVG も出さずに警告に残す", async () => {
+  const { icon, withIcon, target } = setup();
+  const svg = `<svg><filter><feImage href="${DATA}"/></filter></svg>`;
+  icon.exportAsync = async (settings: { format: string }) => (settings.format === "SVG_STRING" ? svg : bytes(svg));
+  const files = filesOf(await dump({ ...target, roots: [withIcon] }, 2, "both", MASK));
+  assertNoSecret(files);
+  assert.equal(files.has("assets/svg/2-1.svg"), false);
+  const warnings = indexOf(files).meta.warnings as string[];
+  assert.ok(warnings.some((w) => w.startsWith("SVG の書き出しに失敗: icon (2:1): SVG の画像を塗りつぶせない")), warnings.join("\n"));
+});
+
+test("負例: 画像だけの書き出し (images: only) でも、画像の中身を入れない", async () => {
+  const { target } = setup();
+  const files = filesOf(await dump(target, 2, "only", MASK));
+  assertNoSecret(files);
+  assert.equal(files.has("Photo.1-1.png"), true);
+  assert.deepEqual(indexOf(files).meta.maskedFrames, ["1:1", "1:3"]);
+});
+
+test("負例: スライスは範囲に重なるほかのレイヤーも描くので、画像を持たなくても描き直す", async () => {
+  const { target } = setup();
+  const slice = fakeFrame("4:1", "Slice", { type: "SLICE" }, `<svg><image width="3" height="3" href="${DATA}"/></svg>`);
+  const files = filesOf(await dump({ ...target, roots: [slice] }, 2, "both", MASK));
+  assertNoSecret(files);
+  assert.deepEqual(slice.exported, ["SVG_STRING"]);
+  assert.deepEqual(indexOf(files).meta.maskedFrames, ["4:1"]);
+});
+
+test("負例: 構造を読んだあとに足された画像も、png を書き出す時点で見て描き直す", async () => {
+  const { target } = setup();
+  const photo = fakeFrame("5:2", "photo", { type: "RECTANGLE", fills: [WHITE] });
+  const icon = fakeFrame("5:3", "icon", { type: "VECTOR", fills: [WHITE] });
+  const label = fakeFrame("5:4", "label", { type: "TEXT", characters: "x" });
+  const screen = fakeFrame("5:1", "Screen", { children: [photo, icon, label] }, `<svg><image width="3" height="3" href="${DATA}"/></svg>`);
+  // 先に読み終えた photo を、アイコンの SVG を書き出しているあいだに、ほかの人が画像に変える
+  icon.exportAsync = async () => {
+    photo.fills = [IMAGE];
+    return "<svg/>";
+  };
+  const files = filesOf(await dump({ ...target, roots: [screen] }, 2, "both", MASK));
+  assert.deepEqual(photo.fills, [IMAGE], "書き出しの途中で画像に変わっていない");
+  assertNoSecret(files);
+  assert.deepEqual(indexOf(files).meta.maskedFrames, ["5:1"]);
+});
+
+test("表示を切り替えるプロパティで隠した子の画像だけなら、描き直さずに Figma の png を使う", async () => {
+  const { target } = setup();
+  const hidden = fakeFrame("6:2", "photo", {
+    type: "RECTANGLE",
+    visible: false,
+    fills: [IMAGE],
+    componentPropertyReferences: { visible: "Photo#1:0" },
+  });
+  const screen = fakeFrame("6:1", "Screen", { children: [hidden] }, "<svg/>", false);
+  const files = filesOf(await dump({ ...target, roots: [screen] }, 2, "both", MASK));
+  assert.match(files.get("Screen.6-1.json") as string, /"id": "6:2"/);
+  assert.deepEqual(screen.exported, ["PNG"]);
+  assert.deepEqual(indexOf(files).meta.maskedFrames, []);
 });
 
 test("画像を渡す書き出し (既定) は変わらない: 元画像と Figma の png を出し、meta.maskedFrames は付かない", async () => {
@@ -224,4 +304,100 @@ test("画像を渡す書き出し (既定) は変わらない: 元画像と Figm
   assert.equal(imageReads(), 1);
   assert.equal(files.get("assets/hash1.bin"), SECRET);
   assert.equal("maskedFrames" in JSON.parse(files.get("index.json") as string).meta, false);
+});
+
+// ---------------------------------------------------------------------------
+// プラグインの本体 (code.ts) を通した確かめ
+// ---------------------------------------------------------------------------
+
+interface UiMessage extends Record<string, unknown> {
+  type: string;
+}
+
+/** code.ts を動かし、画面 (ui.html) の代わりに受け答えする。storage は figma.clientStorage の中身 */
+async function startLocalBridge(storage: Map<string, unknown>, getAsync = async (key: string) => storage.get(key)) {
+  const { target } = setup();
+  const figma = (globalThis as unknown as { figma: Record<string, unknown> }).figma;
+  const posted: UiMessage[] = [];
+  const ui: { onmessage?: (msg: unknown) => Promise<void> } & Record<string, unknown> = {
+    postMessage: (msg: UiMessage) => {
+      posted.push(msg);
+      if (msg.type === "rasterize") void ui.onmessage?.({ type: "rasterized", id: msg.id, bytes: bytes(`drawn:${msg.svg}`) });
+    },
+  };
+  Object.assign(figma, {
+    fileKey: "fileKeyA",
+    currentUser: { sessionId: 7 },
+    showUI: () => {},
+    ui,
+    currentPage: { selection: target.roots, children: [], name: "Page" },
+    clientStorage: {
+      getAsync,
+      setAsync: async (key: string, value: unknown) => void storage.set(key, value),
+      deleteAsync: async (key: string) => void storage.delete(key),
+      keysAsync: async () => [...storage.keys()],
+    },
+  });
+  (globalThis as { __html__?: string }).__html__ = "";
+  const built = buildSync({
+    entryPoints: [path.join(root, "plugins/local-bridge/src/code.ts")],
+    bundle: true,
+    format: "iife",
+    write: false,
+    target: "es2020",
+    loader: { ".md": "text" },
+  });
+  new Function(built.outputFiles[0].text)();
+  while (posted.length === 0) await new Promise((resolve) => setImmediate(resolve));
+  const send = async (msg: unknown): Promise<UiMessage[]> => {
+    posted.length = 0;
+    await ui.onmessage?.(msg);
+    return [...posted];
+  };
+  const started = [...posted];
+  return { started, send };
+}
+
+const EXPORT = { type: "dev-request", request: { seq: 1, fileKey: "fileKeyA" } };
+const HIDDEN_KEY = "hideImages:fileKeyA";
+const resultOf = (messages: UiMessage[]) =>
+  filesOf(messages.find((m) => m.type === "dev-result") as unknown as { type: string; payload: { zip: Uint8Array } });
+
+test("負例: 画像を渡さない設定のファイルでは、書き出しの依頼の結果に画像の中身が入らない。オフなら入る", async () => {
+  const storage = new Map<string, unknown>([[HIDDEN_KEY, true]]);
+  const { started, send } = await startLocalBridge(storage);
+  assert.equal(started.find((m) => m.type === "dev-start")?.imagesHidden, true);
+  const hidden = resultOf(await send(EXPORT));
+  assertNoSecret(hidden);
+  assert.deepEqual(indexOf(hidden).meta.maskedFrames, ["1:1", "1:3"]);
+
+  await send({ type: "images-hidden-set", hidden: false });
+  assert.equal(resultOf(await send(EXPORT)).get("assets/hash1.bin"), SECRET);
+});
+
+test("負例: 別の画面で変えられた設定を、書き出しと script の依頼のたびに画面へ伝える", async () => {
+  const storage = new Map<string, unknown>([[HIDDEN_KEY, true]]);
+  const { send } = await startLocalBridge(storage);
+  storage.delete(HIDDEN_KEY);
+  for (const request of [
+    EXPORT,
+    { type: "run-request", request: { seq: 2, fileKey: "fileKeyA", code: "return 1;", token: "t" } },
+  ]) {
+    const sent = (await send(request)).filter((m) => m.type === "images-hidden-current");
+    assert.deepEqual(sent, [{ type: "images-hidden-current", hidden: false }], request.type);
+  }
+});
+
+test("負例: 画像を渡さない設定を読めなければ、書き出さずに理由を返す", async () => {
+  const storage = new Map<string, unknown>();
+  let broken = false;
+  const { send } = await startLocalBridge(storage, async (key) => {
+    if (broken) throw new Error("storage down");
+    return storage.get(key);
+  });
+  broken = true;
+  assert.deepEqual(
+    (await send(EXPORT)).filter((m) => m.type !== "progress"),
+    [{ type: "dev-error", seq: 1, message: "画像を渡さない設定を読めないので書き出していない: Error: storage down" }]
+  );
 });

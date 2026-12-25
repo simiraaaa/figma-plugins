@@ -75,7 +75,25 @@ export async function setImagesHidden(store: TokenStore, fileKey: string, hidden
 }
 
 /**
- * 画像の中身を取り出す script (Plugin API の exportAsync・getBytesAsync) と、この設定を書き換える script か。
+ * 人が切り替えた設定を保存し、いま効いている設定を返す。
+ * 保存に失敗したら保存されている値を読み直し、それも読めなければ、守られていると見せないようオフを返す
+ */
+export async function changeImagesHidden(
+  store: TokenStore,
+  fileKey: string,
+  hidden: boolean
+): Promise<{ hidden: boolean; error?: string }> {
+  try {
+    await setImagesHidden(store, fileKey, hidden);
+    return { hidden };
+  } catch (e) {
+    const current = await imagesHidden(store, fileKey).catch(() => false);
+    return { hidden: current, error: errorText(e) };
+  }
+}
+
+/**
+ * 画像の中身を取り出す script (Plugin API の exportAsync・getBytesAsync) と、この設定のキーに触る script か。
  * 名前を組み立てて呼ぶ script までは見つけない (止めるのは、AI がうっかり読むところまで)
  */
 function readsImages(code: string): boolean {
@@ -184,7 +202,7 @@ export async function runScript(input: RunInput): Promise<string> {
   }
   if (hidden && readsImages(input.code)) {
     return failure(
-      "このファイルは画像を渡さない設定なので、画像を取り出す script (exportAsync・getBytesAsync) と設定を変える script は実行していない。設定は人が Local Bridge の画面で決める。別の手で読もうとせず、画像が要るなら人に頼む"
+      "このファイルは画像を渡さない設定なので、画像を取り出す script (exportAsync・getBytesAsync) と設定に触る script は実行していない。設定は人が Local Bridge の画面で決める。別の手で読もうとせず、画像が要るなら人に頼む"
     );
   }
   let fn: (figma: unknown) => Promise<unknown>;

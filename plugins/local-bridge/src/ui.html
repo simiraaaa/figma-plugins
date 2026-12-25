@@ -337,18 +337,19 @@ const STOP_STATUS = new Map([
 /**
  * dev サーバーに 409 で断られて止まったか。止まった画面からコピーした文の依頼は、依頼を受けている別の画面で実行され、
  * 「選択しているもの」や開いているページが人の見ている画面と食い違う。作り直した合言葉も、依頼を受けている画面のファイルに効く。
- * だから止まったら、コピーと合言葉の作り直しをさせない
+ * 画像の設定を変えると、依頼を受けている画面の表示と食い違う。
+ * だから止まったら、コピー・合言葉の作り直し・画像の設定の切り替えをさせない
  */
 let stopped = false;
 
 /** dev サーバーが 409 で断ったので、この Local Bridge は依頼を受けるのをやめる (人が開き直すまで止まったまま) */
 function stopRefused(reason, detail) {
   stopped = true;
-  for (const id of ["copy-run", "renew-token"]) document.getElementById(id).disabled = true;
+  for (const id of ["copy-run", "renew-token", "hide-images"]) document.getElementById(id).disabled = true;
   devLog(`止まった: ${detail}`);
   setStatus(STOP_STATUS.get(reason) ?? "止まった (dev サーバーに断られた)");
   document.getElementById("error").textContent =
-    `${detail}\nこの画面からは、AI に渡す文のコピーと合言葉の作り直しはできない (依頼を受けている画面でする)`;
+    `${detail}\nこの画面からは、AI に渡す文のコピー・合言葉の作り直し・画像の設定の切り替えはできない (依頼を受けている画面でする)`;
   // 小さくしていても、止まった理由が見えるよう広げる
   setCompact(false);
 }
@@ -462,10 +463,18 @@ onmessage = (event) => {
     rasterize(msg);
     return;
   }
+  if (msg.type === "images-hidden-current") {
+    const box = document.getElementById("hide-images");
+    // 切り替えの返事を待っているあいだは、その返事に任せる
+    if (box.disabled || box.checked === msg.hidden) return;
+    box.checked = msg.hidden;
+    devLog(`別の画面で、AI に画像を${msg.hidden ? "渡さない" : "渡す"}ように変えられていた`);
+    return;
+  }
   if (msg.type === "images-hidden") {
     const box = document.getElementById("hide-images");
     box.checked = msg.hidden;
-    box.disabled = false;
+    box.disabled = stopped;
     devLog(
       msg.error === undefined
         ? `AI に画像を${msg.hidden ? "渡さない" : "渡す"}ようにした (次の依頼から)`

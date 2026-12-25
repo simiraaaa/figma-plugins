@@ -12,6 +12,7 @@ import type { RunResultBody, TokenStore } from "../plugins/local-bridge/src/run.
 
 const {
   MAX_RUN_RESULT_CHARS,
+  changeImagesHidden,
   ensureRunToken,
   exportRefusal,
   imagesHidden,
@@ -217,6 +218,31 @@ test("画像を渡さない設定はファイルごとで、無ければオフ�
   assert.equal(await imagesHidden(store, OWN), true);
   await setImagesHidden(store, OWN, false);
   assert.equal(await imagesHidden(store, OWN), false);
+});
+
+test("負例: 画像を渡さない設定に知らない値が入っていれば、オンとみなす", async () => {
+  for (const value of [null, "", 0, "false", {}]) {
+    assert.equal(await imagesHidden(memoryStore({ [imagesHiddenKey(OWN)]: value }), OWN), true, JSON.stringify(value));
+  }
+});
+
+test("負例: 画像を渡さない設定を変えられなければ、頼んだ値でなく保存されている値を返す", async () => {
+  const store = memoryStore();
+  assert.deepEqual(await changeImagesHidden(store, OWN, true), { hidden: true });
+  const down = async () => {
+    throw new Error("storage down");
+  };
+  // 別の画面がオフにしたあと、この画面でオフにしようとして失敗した
+  const off = { ...memoryStore(), deleteAsync: down, setAsync: down };
+  assert.deepEqual(await changeImagesHidden(off, OWN, false), { hidden: false, error: "Error: storage down" });
+  assert.deepEqual(await changeImagesHidden(off, OWN, true), { hidden: false, error: "Error: storage down" });
+  const on = { ...memoryStore({ [imagesHiddenKey(OWN)]: true }), deleteAsync: down };
+  assert.deepEqual(await changeImagesHidden(on, OWN, false), { hidden: true, error: "Error: storage down" });
+  // 読むこともできなければ、守られているとは見せない
+  assert.deepEqual(await changeImagesHidden({ ...off, getAsync: down }, OWN, true), {
+    hidden: false,
+    error: "Error: storage down",
+  });
 });
 
 test("負例: 画像を渡さない設定がオンなら、画像を取り出す script は実行しない。ほかの script は実行する", async () => {

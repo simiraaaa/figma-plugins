@@ -41,11 +41,6 @@ export interface SerializeContext {
   exportSvg?: SvgExporter;
   /** image fill の imageRef を収集する (bytes の取得と書き出しは呼び出し側) */
   registerImage(hash: string): void;
-  /**
-   * 画像を描きうるもの (画像・動画・パターンの塗りなど) に出会ったことを知らせる。
-   * 知らない種類も、画像を描くかもしれないので知らせる
-   */
-  registerRaster?(): void;
   /** 中止せずに続行した失敗を、利用者に見える warning として残す */
   warn(message: string): void;
 }
@@ -300,7 +295,6 @@ function serializePaint(paint: Record<string, unknown>, ctx: SerializeContext): 
       : undefined;
     return prune({ type, opacity, stops });
   }
-  ctx.registerRaster?.();
   if (type === "IMAGE") {
     if (typeof paint.imageHash === "string") ctx.registerImage(paint.imageHash);
     return prune({
@@ -754,15 +748,48 @@ const NON_RASTER_EFFECT_TYPES: ReadonlySet<unknown> = new Set([
   "GLASS",
 ]);
 
-/** 塗り 1 つずつは serializePaint が見るので、そこを通らないものだけを見る */
-function mayDrawRasterBesidesPaints(node: AnyNode, ctx: SerializeContext): boolean {
-  if (!NON_RASTER_NODE_TYPES.has(node.type)) return true;
-  // 文字の塗りの混在は textSegments に展開されて serializePaint を通る。ベクターの面ごとの塗りは読んでいない
-  if (node.type !== "TEXT" && (node.fills === ctx.mixed || node.strokes === ctx.mixed)) return true;
+function isNonRasterPaint(paint: Record<string, unknown>): boolean {
+  return paint.type === "SOLID" || (typeof paint.type === "string" && paint.type.startsWith("GRADIENT_"));
+}
+
+function paintsMayDrawRaster(paints: unknown): boolean {
   return (
-    Array.isArray(node.effects) &&
-    node.effects.some((e: Record<string, unknown>) => e.visible !== false && !NON_RASTER_EFFECT_TYPES.has(e.type))
+    Array.isArray(paints) &&
+    paints.some((p: Record<string, unknown>) => p.visible !== false && !isNonRasterPaint(p))
   );
+}
+
+function fillsMayDrawRaster(node: AnyNode, mixed: unknown): boolean {
+  if (node.fills !== mixed) return paintsMayDrawRaster(node.fills);
+  // 塗りの混在を部分ごとに読めるのは文字だけ。ベクターの面ごとの塗りなどは、画像があるとみなす
+  if (node.type !== "TEXT") return true;
+  const segments = (node.getStyledTextSegments as Function).call(node, ["fills"]) as { fills: unknown }[];
+  return segments.some((segment) => paintsMayDrawRaster(segment.fills));
+}
+
+function treeMayDrawRaster(node: AnyNode, mixed: unknown): boolean {
+  if (node.visible === false) return false;
+  return (
+    !NON_RASTER_NODE_TYPES.has(node.type) ||
+    fillsMayDrawRaster(node, mixed) ||
+    node.strokes === mixed ||
+    paintsMayDrawRaster(node.strokes) ||
+    (Array.isArray(node.effects) &&
+      node.effects.some(
+        (e: Record<string, unknown>) => e.visible !== false && !NON_RASTER_EFFECT_TYPES.has(e.type)
+      )) ||
+    (Array.isArray(node.children) && (node.children as AnyNode[]).some((child) => treeMayDrawRaster(child, mixed)))
+  );
+}
+
+/**
+ * このノードを書き出した png に、画像 (画像・動画・パターンの塗りなど) が入りうるか。知らない種類は入りうるとみなす。
+ * 待たずに答えるので、書き出す直前に呼べば、答えたあとに画像を足される隙間が無い
+ */
+export function mayDrawRaster(input: unknown, mixed: unknown): boolean {
+  const node = input as AnyNode;
+  // スライスは子を持たないが、書き出すと範囲に重なるほかのレイヤーが入る
+  return node.type === "SLICE" || treeMayDrawRaster(node, mixed);
 }
 
 // ---------------------------------------------------------------------------
@@ -941,7 +968,6 @@ async function serializeTree(
   if (propertyRefs !== undefined) out.propertyRefs = propertyRefs;
 
   const hasAutoLayout = serializeGeometry(node, out, ctx, parentLayout);
-  if (mayDrawRasterBesidesPaints(node, ctx)) ctx.registerRaster?.();
   serializeAppearance(node, out, ctx);
 
   if (node.type === "TEXT") {
