@@ -8,6 +8,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { crc32 as zlibCrc32 } from "node:zlib";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -34,6 +35,17 @@ function readViaPython(zipBytes: Uint8Array, entryName: string): Buffer {
     entryName,
   ]);
 }
+
+test("crc32 は、長さと開始位置が 4 の倍数でなくても node:zlib と一致する", () => {
+  const source = new Uint8Array(70_000);
+  for (let i = 0; i < source.length; i += 1) source[i] = (i * 167 + (i >>> 7)) & 0xff;
+  for (let offset = 0; offset < 5; offset += 1) {
+    for (const length of [0, 1, 2, 3, 4, 5, 7, 8, 9, 63, 64, 65, 65_537]) {
+      const data = source.subarray(offset, offset + length);
+      assert.equal(crc32(data), zlibCrc32(data), `offset ${offset}・length ${length}`);
+    }
+  }
+});
 
 test("crc32 が既知のテストベクタと一致する", () => {
   // CRC-32 (poly 0xEDB88320) の標準チェック値

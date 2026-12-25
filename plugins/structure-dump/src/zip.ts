@@ -35,22 +35,58 @@ export function utf8Encode(text: string): Uint8Array {
   return new Uint8Array(bytes);
 }
 
-const CRC_TABLE = (() => {
-  const table = new Uint32Array(256);
+/** 1 バイト分の CRC の表と、続く 0 のバイトを 1〜3 個送った表 (4 バイトをまとめて進めるための材料) */
+const CRC_TABLES = (() => {
+  const first = new Uint32Array(256);
   for (let n = 0; n < 256; n += 1) {
     let c = n;
     for (let k = 0; k < 8; k += 1) {
       c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
     }
-    table[n] = c >>> 0;
+    first[n] = c >>> 0;
   }
-  return table;
+  const tables = [first];
+  for (let t = 1; t < 4; t += 1) {
+    tables.push(tables[t - 1].map((c) => (c >>> 8) ^ first[c & 0xff]));
+  }
+  return tables;
 })();
 
+/** 下位 16 bit と上位 16 bit をそれぞれ 1 回で引く表 */
+const CRC_WORD_TABLES = (() => {
+  const [t0, t1, t2, t3] = CRC_TABLES;
+  const low = new Uint32Array(0x10000);
+  const high = new Uint32Array(0x10000);
+  for (let n = 0; n < 0x10000; n += 1) {
+    low[n] = t3[n & 0xff] ^ t2[n >>> 8];
+    high[n] = t1[n & 0xff] ^ t0[n >>> 8];
+  }
+  return { low, high };
+})();
+
+/**
+ * 4 バイトずつ進める。スクリーンショットは合計で数 MB から数十 MB あり、
+ * JS の遅いサンドボックスで 1 バイトずつ進めると、そのあいだ Figma が固まるため。
+ * Uint32Array はリトルエンディアンで読む前提 (Figma が動く環境はどれもそう)
+ */
 export function crc32(data: Uint8Array): number {
+  const table = CRC_TABLES[0];
+  const { low, high } = CRC_WORD_TABLES;
   let c = 0xffffffff;
-  for (let i = 0; i < data.length; i += 1) {
-    c = CRC_TABLE[(c ^ data[i]) & 0xff] ^ (c >>> 8);
+  let i = 0;
+  // Uint32Array は 4 の倍数の位置からしか作れない
+  for (; i < data.length && (data.byteOffset + i) % 4 !== 0; i += 1) {
+    c = table[(c ^ data[i]) & 0xff] ^ (c >>> 8);
+  }
+  const wordCount = (data.length - i) >>> 2;
+  // 位置がそろう前に尽きた短いデータでは、長さ 0 でも作れない
+  const words = wordCount === 0 ? new Uint32Array(0) : new Uint32Array(data.buffer, data.byteOffset + i, wordCount);
+  for (let w = 0; w < words.length; w += 1) {
+    c ^= words[w];
+    c = low[c & 0xffff] ^ high[c >>> 16];
+  }
+  for (i += words.length * 4; i < data.length; i += 1) {
+    c = table[(c ^ data[i]) & 0xff] ^ (c >>> 8);
   }
   return (c ^ 0xffffffff) >>> 0;
 }
