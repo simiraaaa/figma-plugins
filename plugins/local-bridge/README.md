@@ -364,7 +364,7 @@ Plugin API のコードを送ると、Local Bridge が実行して返り値を J
   Local Bridge を閉じて開き直す。
 - dev サーバーは使うときだけ起動する。
   localhost でだけ待ち受け、localhost 以外の名前で来た送信と、AI 側の口 (`/export`・`/run`・`/status`) への Origin 付きの送信 (ブラウザで開いたサイトからの送信) は断る。
-  サイトの no-cors の GET とページの移動には `Origin` が付かないので、`/next` は `Sec-Fetch-Mode` が `cors` 以外の送信も断る。
+  サイトの no-cors の GET とページの移動には `Origin` が付かないので、`/next` は `Sec-Fetch-Mode` が付いていて `cors` 以外の送信も断る (この見出しを付けない curl などは通る)。
   ただし Local Bridge の口は Figma のプラグインと同じ `Origin: null` を受ける。
   ブラウザで開いたサイトの sandbox の iframe から、依頼 (script のコードと合言葉を含む) を読み、結果を差し替えられる余地が残る (読んだ合言葉で `/run` は呼べない)。
   同じ iframe が、まだ持ち主のいない fileKey を名乗って `/next` を聞き続けると、そのファイルの持ち主になり、あとから開いた正しい Local Bridge が 409 で締め出される余地も残る。

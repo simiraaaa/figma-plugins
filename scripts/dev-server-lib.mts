@@ -911,8 +911,8 @@ export function createDevServer(options: DevServerOptions): DevServerHandler {
       send(res, 403, { error: `localhost 以外の名前で来た送信は受けない: ${req.headers.host}` });
       return;
     }
-    // プラグインの iframe は Origin: null、curl は Origin 無しで来る。ブラウザで開いたサイトは
-    // 自分の Origin か (sandbox の iframe なら) null を付けるので、AI 側の口は Origin 付きを全部断る
+    // プラグインの iframe は Origin: null、curl は Origin 無しで来る。ブラウザで開いたサイトの POST と cors の送信には
+    // 自分の Origin か (sandbox の iframe なら) null が付くので、AI 側の口は Origin 付きを全部断る
     const origin = req.headers.origin;
     const fromPlugin = PLUGIN_ROUTES.has(route);
     if (origin !== undefined && !(fromPlugin && origin === "null")) {

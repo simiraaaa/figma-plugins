@@ -2050,8 +2050,8 @@ test("負例: 決着した script の依頼に、あとから届いた結果は�
   }
 });
 
-/** ブラウザが付ける見出しを付けて GET する (fetch は Sec-Fetch-* を上書きできない)。待たされたら "pending" */
-function browserGet(port: number, pathAndQuery: string, headers: Record<string, string>): Promise<number | "pending"> {
+/** 渡した見出しだけを付けて GET する (Node の fetch は Sec-Fetch-Mode: cors を必ず付け、上書きできない)。待たされたら "pending" */
+function rawGet(port: number, pathAndQuery: string, headers: Record<string, string>): Promise<number | "pending"> {
   return new Promise((resolve, reject) => {
     const req = http.get({ host: "127.0.0.1", port, path: pathAndQuery, headers }, (res) => {
       res.resume();
@@ -2069,17 +2069,30 @@ function browserGet(port: number, pathAndQuery: string, headers: Record<string, 
 
 test("負例: ブラウザのサイトが Origin の付かない GET で /next に来ても、Local Bridge として受け入れない", async () => {
   for (const mode of ["no-cors", "navigate"]) {
-    const { port, close } = await startServer();
+    const { base, port, close } = await startServer();
     try {
       const site = { "Sec-Fetch-Mode": mode, "Sec-Fetch-Site": "cross-site" };
       const query = (launch: string, session: string) => `/next?file=${FILE}&name=x&launch=${launch}&session=${session}`;
-      assert.equal(await browserGet(port, query("site", "1"), site), 403, `Sec-Fetch-Mode: ${mode} の /next を受けた`);
+      assert.equal(await rawGet(port, query("site", "1"), site), 403, `Sec-Fetch-Mode: ${mode} の /next を受けた`);
       // サイトが持ち主になっていれば、別の画面として 409 で締め出される
       const plugin = { Origin: "null", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Site": "cross-site" };
-      assert.equal(await browserGet(port, query("real", "2"), plugin), "pending", "本物の Local Bridge が締め出された");
+      assert.equal(await rawGet(port, query("real", "2"), plugin), "pending", "本物の Local Bridge が締め出された");
+      const status = await json<StatusReply>(fetch(`${base}/status`));
+      assert.equal(stateOf(status.plugin)?.session, "2", "本物の Local Bridge が持ち主になっていない");
     } finally {
       close();
     }
+  }
+});
+
+test("Sec-Fetch-Mode の無い /next (curl など) は断らずに受ける", async () => {
+  const { base, port, close } = await startServer();
+  try {
+    assert.equal(await rawGet(port, `/next?file=${FILE}&name=x&launch=L1&session=1`, {}), "pending");
+    const status = await json<StatusReply>(fetch(`${base}/status`));
+    assert.equal(stateOf(status.plugin)?.session, "1");
+  } finally {
+    close();
   }
 });
 
