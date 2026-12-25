@@ -90,8 +90,12 @@ function rasterize(svg: string, width: number, height: number): Promise<Uint8Arr
 
 const IMAGE_MASK: ImageMask = { maskSvg: maskSvgImages, rasterize };
 
+/** この画面での切り替えの保存。画面は保存の前からオンに見えるので、依頼はこれが済んでから設定を読む */
+let imagesHiddenSaving: Promise<unknown> = Promise.resolve();
+
 /** 同じファイルの別の画面で切り替えられることがあるので、依頼ごとに読み、この画面の表示も合わせる */
 async function readImagesHidden(fileKey: string): Promise<boolean> {
+  await imagesHiddenSaving;
   const hidden = await imagesHidden(figma.clientStorage, fileKey);
   figma.ui.postMessage({ type: "images-hidden-current", hidden });
   return hidden;
@@ -146,7 +150,9 @@ async function runLocalBridge(): Promise<void> {
       return;
     }
     if (msg.type === "images-hidden-set") {
-      const changed = await changeImagesHidden(figma.clientStorage, fileKey, msg.hidden);
+      const saving = changeImagesHidden(figma.clientStorage, fileKey, msg.hidden);
+      imagesHiddenSaving = saving;
+      const changed = await saving;
       figma.ui.postMessage({ type: "images-hidden", hidden: changed.hidden, error: changed.error });
       return;
     }
@@ -159,7 +165,7 @@ async function runLocalBridge(): Promise<void> {
       return;
     }
     if (msg.type === "run-request") {
-      // 設定を読めないときは runScript が断るので、ここでは画面の表示だけを合わせる
+      // 切り替えの保存を待ち、画面の表示を合わせる。設定を読めないときは runScript が断る
       await readImagesHidden(fileKey).catch(() => undefined);
       const { seq, code, token } = msg.request;
       const body = await runScript({

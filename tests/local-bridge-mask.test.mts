@@ -388,6 +388,26 @@ test("負例: 別の画面で変えられた設定を、書き出しと script �
   }
 });
 
+test("負例: オンへの切り替えを保存している途中に届いた依頼も、保存を待って画像を渡さない", async () => {
+  for (const request of [
+    EXPORT,
+    { type: "run-request", request: { seq: 2, fileKey: "fileKeyA", code: "return typeof figma.exportAsync;", token: "t" } },
+  ]) {
+    const storage = new Map<string, unknown>([["devRunToken:fileKeyA", "t"]]);
+    const { send } = await startLocalBridge(storage);
+    const { clientStorage } = (globalThis as unknown as { figma: { clientStorage: Record<string, unknown> } }).figma;
+    clientStorage.setAsync = async (key: string, value: unknown) => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      storage.set(key, value);
+    };
+    const saving = send({ type: "images-hidden-set", hidden: true });
+    const sent = await send(request);
+    await saving;
+    if (request.type === "dev-request") assertNoSecret(resultOf(sent));
+    else assert.match(sent.find((m) => m.type === "run-result")?.body as string, /画像を渡さない設定なので/);
+  }
+});
+
 test("負例: 画像を渡さない設定を読めなければ、書き出さずに理由を返す", async () => {
   const storage = new Map<string, unknown>();
   let broken = false;

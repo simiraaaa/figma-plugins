@@ -784,7 +784,7 @@ function treeMayDrawRaster(node: AnyNode, mixed: unknown): boolean {
 
 /**
  * このノードを書き出した png に、画像 (画像・動画・パターンの塗りなど) が入りうるか。知らない種類は入りうるとみなす。
- * 待たずに答えるので、書き出す直前に呼べば、答えたあとに画像を足される隙間が無い
+ * 待たずに答えるので、書き出しを頼む直前に呼べば、答えてから頼むまでに画像を足される隙間が無い
  */
 export function mayDrawRaster(input: unknown, mixed: unknown): boolean {
   const node = input as AnyNode;
