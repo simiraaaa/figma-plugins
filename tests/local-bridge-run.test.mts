@@ -12,12 +12,16 @@ import type { RunResultBody, TokenStore } from "../plugins/local-bridge/src/run.
 
 const {
   MAX_RUN_RESULT_CHARS,
+  changeImagesHidden,
   ensureRunToken,
   exportRefusal,
+  imagesHidden,
+  imagesHiddenKey,
   renewRunTokens,
   runScript,
   runTokenKey,
   sessionIdOf,
+  setImagesHidden,
   wrongFileReason,
 } =
   runDist as unknown as typeof import("../plugins/local-bridge/src/run.ts");
@@ -49,7 +53,8 @@ async function run(
   store: TokenStore = memoryStore(),
   fileKey: unknown = OWN
 ) {
-  const body = await runScript({ code, token, fileKey, ownFileKey: OWN, store, api });
+  const hidesImages = () => imagesHidden(store, OWN);
+  const body = await runScript({ code, token, fileKey, ownFileKey: OWN, store, hidesImages, api });
   assert.ok(body.length <= MAX_RUN_RESULT_CHARS, `本文が上限を超えた: ${body.length}`);
   return JSON.parse(body) as RunResultBody;
 }
@@ -128,6 +133,7 @@ test("負例: 作り直すと全ファイルの合言葉を消し、このファ
     fileKey: "fileKeyB",
     ownFileKey: "fileKeyB",
     store,
+    hidesImages: async () => false,
     api,
   });
   assert.match(errorOf(JSON.parse(onB) as RunResultBody), /合言葉がまだ無い.*実行していない/);
@@ -202,4 +208,88 @@ test("負例: sessionId は dev サーバーと同じく、正の整数か数字
   for (const sessionId of [-1, 0, 1.5, Number.MAX_SAFE_INTEGER + 2, "abc", "38648x", "-1", "1".repeat(21), " 1"]) {
     assert.equal(sessionIdOf({ currentUser: { sessionId } }), undefined, JSON.stringify(sessionId));
   }
+});
+
+test("画像を渡さない設定はファイルごとで、無ければオフ。合言葉を作り直しても残る", async () => {
+  const store = memoryStore();
+  assert.equal(await imagesHidden(store, OWN), false);
+  await setImagesHidden(store, OWN, true);
+  assert.equal(await imagesHidden(store, OWN), true);
+  assert.equal(await imagesHidden(store, "fileKeyB"), false);
+  await renewRunTokens(store, OWN, "t2");
+  assert.equal(await imagesHidden(store, OWN), true);
+  await setImagesHidden(store, OWN, false);
+  assert.equal(await imagesHidden(store, OWN), false);
+});
+
+test("負例: 画像を渡さない設定に知らない値が入っていれば、オンとみなす", async () => {
+  for (const value of [null, "", 0, "false", {}]) {
+    assert.equal(await imagesHidden(memoryStore({ [imagesHiddenKey(OWN)]: value }), OWN), true, JSON.stringify(value));
+  }
+});
+
+test("負例: 画像を渡さない設定を変えられなければ、頼んだ値でなく保存されている値を返す", async () => {
+  const store = memoryStore();
+  assert.deepEqual(await changeImagesHidden(store, OWN, true), { hidden: true });
+  const down = async () => {
+    throw new Error("storage down");
+  };
+  // 別の画面がオフにしたあと、この画面でオフにしようとして失敗した
+  const off = { ...memoryStore(), deleteAsync: down, setAsync: down };
+  assert.deepEqual(await changeImagesHidden(off, OWN, false), { hidden: false, error: "Error: storage down" });
+  assert.deepEqual(await changeImagesHidden(off, OWN, true), { hidden: false, error: "Error: storage down" });
+  const on = { ...memoryStore({ [imagesHiddenKey(OWN)]: true }), deleteAsync: down };
+  assert.deepEqual(await changeImagesHidden(on, OWN, false), { hidden: true, error: "Error: storage down" });
+  // 読むこともできなければ、守られているとは見せない
+  assert.deepEqual(await changeImagesHidden({ ...off, getAsync: down }, OWN, true), {
+    hidden: false,
+    error: "Error: storage down",
+  });
+});
+
+test("負例: 画像を渡さない設定がオンなら、画像を取り出す script は実行しない。ほかの script は実行する", async () => {
+  const store = memoryStore({ [runTokenKey(OWN)]: "t1", [imagesHiddenKey(OWN)]: true });
+  let touched = 0;
+  const api = {
+    touch: () => {
+      touched += 1;
+      return touched;
+    },
+  };
+  for (const code of [
+    "figma.touch(); return node.exportAsync();",
+    "figma.touch(); return figma.getImageByHash(h).getBytesAsync();",
+  ]) {
+    assert.match(errorOf(await run(code, api, "t1", store)), /画像を渡さない設定.*実行していない/);
+  }
+  assert.equal(touched, 0, "断ったはずの script が動いた");
+  assert.deepEqual(await run("return figma.touch();", api, "t1", store), { ok: true, value: 1 });
+  // オフなら同じ script が動く
+  assert.deepEqual(await run("return typeof figma.exportAsync;", api), { ok: true, value: "undefined" });
+});
+
+test("負例: 保存場所に触る script は、画像を渡さない設定がオフのファイルでも実行しない (別のファイルの設定を消せるため)", async () => {
+  const other = imagesHiddenKey("fileKeyB");
+  const store = memoryStore({ [runTokenKey(OWN)]: "t1", [other]: true });
+  for (const code of [
+    `await figma.clientStorage.deleteAsync("${other}");`,
+    "for (const key of await figma.clientStorage.keysAsync()) await figma.clientStorage.deleteAsync(key);",
+    `const { clientStorage: s } = figma; await s.setAsync("${other}", false);`,
+    'return figma["clientStorage"].keysAsync();',
+  ]) {
+    assert.match(errorOf(await run(code, { clientStorage: store }, "t1", store)), /保存場所.*実行していない/, code);
+  }
+  assert.deepEqual([...store.data], [[runTokenKey(OWN), "t1"], [other, true]]);
+});
+
+test("負例: 画像を渡さない設定を読めなければ、script を実行しない", async () => {
+  const store = memoryStore();
+  const broken: TokenStore = {
+    ...store,
+    getAsync: async (key) => {
+      if (key === imagesHiddenKey(OWN)) throw new Error("storage down");
+      return store.getAsync(key);
+    },
+  };
+  assert.match(errorOf(await run("return 1;", {}, "t1", broken)), /設定を読めないので実行していない: Error: storage down/);
 });

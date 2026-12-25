@@ -341,6 +341,11 @@ export interface IndexMeta {
   scope: string;
   screenshotScale: number;
   images: ImagesMode;
+  /**
+   * 画像の中身を出さない書き出し (Local Bridge の「AI に画像を渡さない」) だけにあり、
+   * 画像を塗りつぶして描き直した png の画面フレームの id を並べる
+   */
+  maskedFrames?: readonly string[];
   warnings: string[];
 }
 
@@ -454,6 +459,7 @@ export function buildIndex<T extends PlanNode>(
       scope: meta.scope,
       screenshotScale: meta.screenshotScale,
       images: meta.images,
+      ...(meta.maskedFrames === undefined ? {} : { maskedFrames: meta.maskedFrames }),
       warnings: meta.warnings,
     },
     sections: plan.sections.map((s) => sectionEntry(s, sources)),

@@ -11,7 +11,7 @@ export const MAX_RUN_RESULT_CHARS = 1_000_000;
 /** プラグインから dev サーバーの POST /run-result へ送る本文 (JSON) の形 */
 export type RunResultBody = { ok: true; value?: unknown } | { ok: false; error: string };
 
-/** figma.clientStorage のうち、合言葉の読み書きに使うもの (検査では素のオブジェクトで差し替える) */
+/** figma.clientStorage のうち、合言葉と画像の設定の読み書きに使うもの (検査では素のオブジェクトで差し替える) */
 export interface TokenStore {
   getAsync(key: string): Promise<unknown>;
   setAsync(key: string, value: unknown): Promise<void>;
@@ -56,6 +56,49 @@ export async function renewRunTokens(store: TokenStore, fileKey: string, candida
   return candidate;
 }
 
+const IMAGES_HIDDEN_PREFIX = "hideImages:";
+
+/** 「AI に画像を渡さない」の設定は、ファイルごとにこのキーで持つ (オンのときだけ置く) */
+export function imagesHiddenKey(fileKey: string): string {
+  return `${IMAGES_HIDDEN_PREFIX}${fileKey}`;
+}
+
+/** このファイルの「AI に画像を渡さない」がオンか。読めない値が入っていれば、渡さない側に倒す */
+export async function imagesHidden(store: TokenStore, fileKey: string): Promise<boolean> {
+  const stored = await store.getAsync(imagesHiddenKey(fileKey));
+  return stored !== undefined && stored !== false;
+}
+
+export async function setImagesHidden(store: TokenStore, fileKey: string, hidden: boolean): Promise<void> {
+  if (hidden) await store.setAsync(imagesHiddenKey(fileKey), true);
+  else await store.deleteAsync(imagesHiddenKey(fileKey));
+}
+
+/**
+ * 人が切り替えた設定を保存し、いま効いている設定を返す。
+ * 保存に失敗したら保存されている値を読み直し、それも読めなければ、守られていると見せないようオフを返す
+ */
+export async function changeImagesHidden(
+  store: TokenStore,
+  fileKey: string,
+  hidden: boolean
+): Promise<{ hidden: boolean; error?: string }> {
+  try {
+    await setImagesHidden(store, fileKey, hidden);
+    return { hidden };
+  } catch (e) {
+    const current = await imagesHidden(store, fileKey).catch(() => false);
+    return { hidden: current, error: errorText(e) };
+  }
+}
+
+/**
+ * 断る script を、中に出てくる Plugin API の名前で見分ける。
+ * 名前を組み立てて呼ぶ script までは見つけない (止めるのは、AI がうっかり読む・消すところまで)
+ */
+const READS_IMAGES = /\b(?:exportAsync|getBytesAsync)\b/;
+const TOUCHES_STORAGE = /\bclientStorage\b/;
+
 export interface RunInput {
   code: string;
   /** 依頼に付いてきた合言葉 (X-Run-Token) */
@@ -66,6 +109,8 @@ export interface RunInput {
   ownFileKey: string;
   /** 合言葉の保存場所。別のタブで作り直されたら、次の依頼からその値で照合するよう、依頼ごとに読む */
   store: TokenStore;
+  /** 画像を渡さないか。依頼ごとに読む */
+  hidesImages: () => Promise<boolean>;
   /** コードに figma として渡すもの */
   api: unknown;
 }
@@ -148,6 +193,22 @@ export async function runScript(input: RunInput): Promise<string> {
   if (input.token !== expectedToken) {
     return failure(
       "合言葉が違うので実行していない (合言葉はファイルごと。このファイルの Local Bridge の「AI に渡す文」にある合言葉を X-Run-Token に付ける)"
+    );
+  }
+  if (TOUCHES_STORAGE.test(input.code)) {
+    return failure(
+      "プラグインの保存場所 (figma.clientStorage) に触る script は、どのファイルでも実行していない (全ファイルの合言葉と画像の設定を置いているため)。合言葉と画像の設定は、人が Local Bridge の画面で変える"
+    );
+  }
+  let hidden: boolean;
+  try {
+    hidden = await input.hidesImages();
+  } catch (e) {
+    return failure(`画像を渡さない設定を読めないので実行していない: ${errorText(e)}`);
+  }
+  if (hidden && READS_IMAGES.test(input.code)) {
+    return failure(
+      "このファイルは画像を渡さない設定なので、画像を取り出す script (exportAsync・getBytesAsync) は実行していない。設定は人が Local Bridge の画面で決める。別の手で読もうとせず、画像が要るなら人に頼む"
     );
   }
   let fn: (figma: unknown) => Promise<unknown>;

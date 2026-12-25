@@ -10,7 +10,7 @@ AI (Claude Code 等) が最初に読む前提で書いている。
 2. 実装する画面を 1 枚ずつ選び、その `.json` (構造) と `.png` (見た目) をセットで読む。
 3. 画面の間の注記・矢印が要るときは、そのセクションの `_section.json` を読む。
    ただし `GROUP` にまとめた矢印や、部品の `INSTANCE` は、`_section.json` ではなく画面フレームとして `index.json` に載る (下の「何が画面フレームになるか」)。
-4. 画像の中身が要るときは、ノードの `fills[].imageRef` を `index.json` の `assets` で引き、`assets/` のファイルのパスを得る。
+4. 画像の中身が要るときは、ノードの `fills[].imageRef` を `index.json` の `assets` で引き、`assets/` のファイルのパスを得る (引けないときは、下の「index.json」の `assets`)。
    アイコンなどのベクターは、ノードの `svg` が `assets/svg/` の SVG ファイルを指す。
 5. デザイントークンが要るときは、`variables.json` (Variables の全モードの値) と `styles.json` (名前付きスタイルの中身) を読む。
    ノードの `variables` と `styles` には名前が入っているので、それで引く。
@@ -88,7 +88,7 @@ GROUP の子の `x` / `y` は GROUP ではなく外側の container に対する
 
 ```
 {
-  "meta": { "fileName", "pluginVersion", "schemaVersion": "dump-v3", "exportedAt", "scope", "screenshotScale", "images", "warnings": [] },
+  "meta": { "fileName", "pluginVersion", "schemaVersion": "dump-v3", "exportedAt", "scope", "screenshotScale", "images", "maskedFrames", "warnings": [] },
   "sections": [ <セクション> ],
   "frames": [ <画面フレーム> ],
   "assets": { "<imageRef>": "assets/<imageRef>.<拡張子>" }
@@ -115,6 +115,14 @@ GROUP の子の `x` / `y` は GROUP ではなく外側の container に対する
     構造の json が無いので、`assets` の画像がどのノードのものかは引けない。
     `only` でも、画像の素材を集めるために構造は読み取る。そのため、読み取りの警告は `meta.warnings` に残る。
     読み取りに失敗すると書き出し全体が止まり、画像だけを出すことはしない。
+- `meta.maskedFrames`: 人が「AI に画像を渡さない」をオンにした Local Bridge からの書き出しにだけある。
+  値は、画像 (写真などの塗り) の所を灰色に塗りつぶして png を描き直した画面フレームの id の配列。
+  画像を含むかもしれない画面フレームも描き直すので、id があっても画像を含むとは限らない。
+  描き直した png が 1 枚も無ければ空の配列になる (`meta.images` が `none` のときと、描き直しに失敗したときを含む)。
+  - 塗りつぶした灰色はデザインの色ではない。透明な部分のある画像も四角い灰色になる。
+  - 描き直した png は Figma が描いたものではないので、影・ぼかし・文字の縁がほかの png と少し違うことがある。
+  - 元画像は入らず、`assets` は空。ノードの `fills[].imageRef` は残るが、`assets` では引けない (取得の失敗ではないので `meta.warnings` にも出ない)。元画像が要るなら、人に頼む。
+  - 塗りつぶせなかった画面フレームは `png` キーが無く、理由が `meta.warnings` にある。
 - `meta.warnings`: 次のものが 1 行ずつ入る。
   - 書き出し中に起きた失敗 (スクリーンショット失敗・空の PNG・画像の取得失敗・コンポーネント情報の読み取り失敗など)
   - 非表示のため除外したノード (`非表示のため除外: <name> (<id>)`)
@@ -128,7 +136,8 @@ GROUP の子の `x` / `y` は GROUP ではなく外側の container に対する
 - `frames`: ZIP 直下に置いた画面フレーム (直接選ばれたノード・ページ直下のノード)。
 - `assets`: ノードの `fills[].imageRef` → ZIP 内の画像ファイルのパス。
   書き出せた画像だけが入る。
-  取得に失敗した imageRef はキーが無く、理由は `meta.warnings` にある。
+  `meta.images` が `none` のときと `meta.maskedFrames` があるときは、わざと入れていないので空になる。
+  それ以外でキーが無い imageRef は取得に失敗していて、理由は `meta.warnings` にある。
 
 セクションの形は次のとおり。
 
@@ -256,7 +265,7 @@ GROUP の子の `x` / `y` は GROUP ではなく外側の container に対する
   文字の範囲ごとに違う変数 (塗りの色を含む) を束縛したテキストも、書式の値が同じでも展開される。
   塗りが範囲ごとに違うテキストでは、ノードの `variables` に `fills` は無く、範囲ごとの `textSegments[].variables.fills` にある。
 - `fills[].imageRef`: image fill の元画像。`index.json` の `assets[imageRef]` が ZIP 内のファイルのパス。
-  キーが無ければ画像の取得に失敗している (理由は `meta.warnings`)。
+  キーが無い理由は、「index.json」の `assets` を見る。
 - `svg`: ベクターだけでできたノード (アイコンなど) の SVG ファイルの ZIP 内パス。
   付くのは、子孫が図形だけ (テキストも画像も無い) で線を描く図形を含む部分木の、いちばん上のノードだけ。
   その子孫には付かない。長方形と楕円だけの枠には付かない。

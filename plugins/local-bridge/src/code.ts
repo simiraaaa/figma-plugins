@@ -12,9 +12,19 @@ import {
   dump,
   DumpTarget,
   failureText,
+  ImageMask,
 } from "../../structure-dump/src/dump";
 import { DEFAULT_SCREENSHOT_SCALE, ImagesMode, parseImagesMode } from "../../structure-dump/src/plan";
-import { ensureRunToken, exportRefusal, renewRunTokens, runScript, sessionIdOf } from "./run";
+import { maskSvgImages } from "./mask";
+import {
+  changeImagesHidden,
+  ensureRunToken,
+  exportRefusal,
+  imagesHidden,
+  renewRunTokens,
+  runScript,
+  sessionIdOf,
+} from "./run";
 
 interface DevRequest {
   seq: number;
@@ -52,11 +62,45 @@ interface DevRunRequest {
 }
 
 type DevMessage =
-  | { type: "dev-request"; request: DevRequest }
-  | { type: "run-request"; request: DevRunRequest }
+  /** imagesHidden は、依頼を渡したときの画面の「AI に画像を渡さない」の印 */
+  | { type: "dev-request"; request: DevRequest; imagesHidden: boolean }
+  | { type: "run-request"; request: DevRunRequest; imagesHidden: boolean }
   /** このファイルの合言葉を読む (無ければ candidate で作る)。renew なら全ファイルの合言葉を消して作り直す */
   | { type: "token-get" | "token-renew"; id: number; candidate: string }
+  /** 人が「AI に画像を渡さない」を切り替えた */
+  | { type: "images-hidden-set"; hidden: boolean }
+  /** rasterize の返事。描けなければ error */
+  | { type: "rasterized"; id: number; bytes?: Uint8Array; error?: string }
   | { type: "ui-compact"; compact: boolean };
+
+const rasterizeWaits = new Map<number, (msg: { bytes?: Uint8Array; error?: string }) => void>();
+let nextRasterize = 1;
+
+/** SVG を png にする canvas は UI の iframe にしか無いので、UI に描かせる */
+function rasterize(svg: string, width: number, height: number): Promise<Uint8Array> {
+  return new Promise((resolve, reject) => {
+    const id = nextRasterize;
+    nextRasterize += 1;
+    rasterizeWaits.set(id, ({ bytes, error }) => {
+      if (bytes === undefined) reject(new Error(error));
+      else resolve(bytes);
+    });
+    figma.ui.postMessage({ type: "rasterize", id, svg, width, height });
+  });
+}
+
+const IMAGE_MASK: ImageMask = { maskSvg: maskSvgImages, rasterize };
+
+/**
+ * 画面の印 (shown) か保存した設定の、どちらかがオンなら画像を渡さない。
+ * 保存の途中・保存の失敗・同じファイルの別の画面での切り替えで 2 つはずれるので、片方だけを見ると、オンに見えているのに渡してしまう。
+ * 保存した設定は依頼ごとに読み、画面の印もそれに合わせる
+ */
+async function hidesImages(fileKey: string, shown: boolean): Promise<boolean> {
+  const stored = await imagesHidden(figma.clientStorage, fileKey);
+  figma.ui.postMessage({ type: "images-hidden-current", hidden: stored });
+  return shown || stored;
+}
 
 /** 小さくしたかは残さず、開くたびに広げた大きさで始める */
 const UI_SIZE = { width: 480, height: 600 };
@@ -100,6 +144,17 @@ async function runLocalBridge(): Promise<void> {
       figma.ui.resize(size.width, size.height);
       return;
     }
+    if (msg.type === "rasterized") {
+      const settle = rasterizeWaits.get(msg.id);
+      rasterizeWaits.delete(msg.id);
+      settle?.(msg);
+      return;
+    }
+    if (msg.type === "images-hidden-set") {
+      const changed = await changeImagesHidden(figma.clientStorage, fileKey, msg.hidden);
+      figma.ui.postMessage({ type: "images-hidden", hidden: changed.hidden, error: changed.error });
+      return;
+    }
     if (msg.type === "token-get" || msg.type === "token-renew") {
       const token =
         msg.type === "token-renew"
@@ -116,6 +171,7 @@ async function runLocalBridge(): Promise<void> {
         fileKey: msg.request.fileKey,
         ownFileKey: fileKey,
         store: figma.clientStorage,
+        hidesImages: () => hidesImages(fileKey, msg.imagesHidden),
         api: figma,
       });
       figma.ui.postMessage({ type: "run-result", seq, body });
@@ -137,11 +193,20 @@ async function runLocalBridge(): Promise<void> {
       });
       return;
     }
+    let hidden: boolean;
+    try {
+      hidden = await hidesImages(fileKey, msg.imagesHidden);
+    } catch (err) {
+      const message = `画像を渡さない設定を読めないので書き出していない: ${failureText(err)}`;
+      figma.ui.postMessage({ type: "dev-error", seq: request.seq, message });
+      return;
+    }
     try {
       const outcome = await dump(
         await devTarget(request.nodeIds),
         request.scale ?? DEFAULT_SCREENSHOT_SCALE,
-        images
+        images,
+        hidden ? IMAGE_MASK : undefined
       );
       if (outcome.type === "empty") {
         figma.ui.postMessage({ type: "dev-error", seq: request.seq, message: outcome.message });
@@ -152,7 +217,13 @@ async function runLocalBridge(): Promise<void> {
       figma.ui.postMessage({ type: "dev-error", seq: request.seq, message: failureText(err) });
     }
   };
-  figma.ui.postMessage({ type: "dev-start", fileKey, fileName: figma.root.name, session });
+  figma.ui.postMessage({
+    type: "dev-start",
+    fileKey,
+    fileName: figma.root.name,
+    session,
+    imagesHidden: await imagesHidden(figma.clientStorage, fileKey),
+  });
 }
 
 runLocalBridge().catch((err: unknown) => {

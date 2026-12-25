@@ -723,6 +723,78 @@ function isSvgTarget(status: VectorStatus): boolean {
 }
 
 // ---------------------------------------------------------------------------
+// 画像を描きうるノード
+// ---------------------------------------------------------------------------
+
+/** 塗りと効果のほかに画像を描かないノード */
+const NON_RASTER_NODE_TYPES: ReadonlySet<string> = new Set([
+  ...SHAPE_TYPES,
+  ...VECTOR_CONTAINER_TYPES,
+  "COMPONENT_SET",
+  "SECTION",
+  "SLICE",
+  "SLOT",
+  "TEXT",
+  "TEXT_PATH",
+  "TRANSFORM_GROUP",
+]);
+const NON_RASTER_EFFECT_TYPES: ReadonlySet<unknown> = new Set([
+  "DROP_SHADOW",
+  "INNER_SHADOW",
+  "LAYER_BLUR",
+  "BACKGROUND_BLUR",
+  "NOISE",
+  "TEXTURE",
+  "GLASS",
+]);
+
+function isNonRasterPaint(paint: Record<string, unknown>): boolean {
+  return paint.type === "SOLID" || (typeof paint.type === "string" && paint.type.startsWith("GRADIENT_"));
+}
+
+function paintsMayDrawRaster(paints: unknown): boolean {
+  return (
+    Array.isArray(paints) &&
+    paints.some((p: Record<string, unknown>) => p.visible !== false && !isNonRasterPaint(p))
+  );
+}
+
+function fillsMayDrawRaster(node: AnyNode, mixed: unknown): boolean {
+  if (node.fills !== mixed) return paintsMayDrawRaster(node.fills);
+  // 塗りの混在を部分ごとに読めるのは文字だけ。ベクターの面ごとの塗りなどは、画像があるとみなす
+  if (node.type !== "TEXT") return true;
+  const segments = (node.getStyledTextSegments as Function).call(node, ["fills"]) as { fills: unknown }[];
+  return segments.some((segment) => paintsMayDrawRaster(segment.fills));
+}
+
+function treeMayDrawRaster(node: AnyNode, mixed: unknown): boolean {
+  if (node.visible === false) return false;
+  return (
+    !NON_RASTER_NODE_TYPES.has(node.type) ||
+    fillsMayDrawRaster(node, mixed) ||
+    // GROUP は fills を持たず、背景の塗りを backgrounds に持つ
+    paintsMayDrawRaster(node.backgrounds) ||
+    node.strokes === mixed ||
+    paintsMayDrawRaster(node.strokes) ||
+    (Array.isArray(node.effects) &&
+      node.effects.some(
+        (e: Record<string, unknown>) => e.visible !== false && !NON_RASTER_EFFECT_TYPES.has(e.type)
+      )) ||
+    (Array.isArray(node.children) && (node.children as AnyNode[]).some((child) => treeMayDrawRaster(child, mixed)))
+  );
+}
+
+/**
+ * このノードを書き出した png に、画像 (画像・動画・パターンの塗りなど) が入りうるか。知らない種類は入りうるとみなす。
+ * 待たずに答えるので、書き出しを頼む直前に呼べば、答えてから頼むまでに画像を足される隙間が無い
+ */
+export function mayDrawRaster(input: unknown, mixed: unknown): boolean {
+  const node = input as AnyNode;
+  // スライスは子を持たないが、書き出すと範囲に重なるほかのレイヤーが入る
+  return node.type === "SLICE" || treeMayDrawRaster(node, mixed);
+}
+
+// ---------------------------------------------------------------------------
 // ノード本体
 // ---------------------------------------------------------------------------
 
