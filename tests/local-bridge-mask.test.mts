@@ -8,9 +8,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { createContext, runInContext } from "node:vm";
 import { buildSync } from "esbuild";
 // 実行するのは esbuild 産物、型は同じソースから取る(産物側は型を持たない)
 import * as maskDist from "../plugins/local-bridge/dist/mask.mjs";
@@ -332,8 +333,13 @@ interface UiMessage extends Record<string, unknown> {
   type: string;
 }
 
-/** code.ts を動かし、画面 (ui.html) の代わりに受け答えする。storage は figma.clientStorage の中身 */
-async function startLocalBridge(storage: Map<string, unknown>, getAsync = async (key: string) => storage.get(key)) {
+/** plugin の code.ts を動かし、画面 (ui.html) の代わりに受け答えする。storage は figma.clientStorage の中身 */
+async function startLocalBridge(
+  storage: Map<string, unknown>,
+  getAsync = async (key: string) => storage.get(key),
+  plugin = "local-bridge",
+  figmaOverrides: Record<string, unknown> = {}
+) {
   const { target } = setup();
   const figma = (globalThis as unknown as { figma: Record<string, unknown> }).figma;
   const posted: UiMessage[] = [];
@@ -355,10 +361,11 @@ async function startLocalBridge(storage: Map<string, unknown>, getAsync = async 
       deleteAsync: async (key: string) => void storage.delete(key),
       keysAsync: async () => [...storage.keys()],
     },
+    ...figmaOverrides,
   });
   (globalThis as { __html__?: string }).__html__ = "";
   const built = buildSync({
-    entryPoints: [path.join(root, "plugins/local-bridge/src/code.ts")],
+    entryPoints: [path.join(root, `plugins/${plugin}/src/code.ts`)],
     bundle: true,
     format: "iife",
     write: false,
@@ -435,6 +442,69 @@ test("負例: 画面の印がオンなら、保存した設定がまだオフで
       if (request.type === "dev-request") assertNoSecret(resultOf(sent));
       else assert.match(sent.find((m) => m.type === "run-result")?.body as string, /画像を渡さない設定なので/, label);
     }
+  }
+});
+
+test("負例: 画像マスク固定の版は、画面の印や保存した設定がオフでも、切り替えを頼まれても、画像を渡さない", async () => {
+  const storage = new Map<string, unknown>([
+    [HIDDEN_KEY, false],
+    ["devRunToken:fileKeyA", "t"],
+  ]);
+  const { started, send } = await startLocalBridge(storage, undefined, "local-bridge-masked");
+  const start = started.find((m) => m.type === "dev-start");
+  assert.deepEqual([start?.imagesHidden, start?.imagesLocked], [true, true]);
+  assert.deepEqual(await send({ type: "images-hidden-set", hidden: false }), []);
+  const hidden = resultOf(await send(EXPORT));
+  assertNoSecret(hidden);
+  assert.deepEqual(indexOf(hidden).meta.maskedFrames, ["1:1", "1:3"]);
+  const script = { seq: 2, fileKey: "fileKeyA", code: "return typeof figma.exportAsync;", token: "t" };
+  const sent = await send({ type: "run-request", request: script, imagesHidden: false });
+  assert.match(sent.find((m) => m.type === "run-result")?.body as string, /画像を渡さない設定なので/);
+  // ふつうの版は、外せないと画面に伝えない
+  const normal = await startLocalBridge(new Map());
+  assert.equal(normal.started.find((m) => m.type === "dev-start")?.imagesLocked, false);
+});
+
+test("負例: 始められないときの案内は、起動した版の manifest と名前だけを挙げる (固定の版から、画像を渡せる版へ誘導しない)", async () => {
+  const manifestOf = (plugin: string) => `plugins/${plugin}/manifest.json`;
+  for (const plugin of ["local-bridge", "local-bridge-masked"]) {
+    const { name } = JSON.parse(readFileSync(path.join(root, manifestOf(plugin)), "utf8")) as { name: string };
+    for (const missing of [{ fileKey: undefined }, { currentUser: null }]) {
+      const { started } = await startLocalBridge(new Map(), undefined, plugin, missing);
+      const message = started.find((m) => m.type === "error")?.message as string;
+      assert.deepEqual(message.match(/plugins\/[a-z-]+\/manifest\.json/g), [manifestOf(plugin)], message);
+      assert.ok(message.includes(`${name} を`), message);
+    }
+  }
+});
+
+test("負例: 画面のチェックは、画像マスク固定の版では押せず「外せない」と出す。ふつうの版では押せて、出さない。渡す文には、起動した版の名前が入る", async () => {
+  const html = readFileSync(path.join(root, "plugins/local-bridge/src/ui.html"), "utf8");
+  const script = /<script>([\s\S]*)<\/script>/.exec(html)?.[1] as string;
+  for (const imagesLocked of [true, false]) {
+    const elements = new Map<string, Record<string, unknown>>();
+    const element = (id: string) => {
+      if (!elements.has(id)) elements.set(id, { textContent: "" });
+      return elements.get(id);
+    };
+    const context = createContext({
+      document: { getElementById: element },
+      parent: { postMessage: () => {} },
+      crypto,
+      AbortSignal,
+      fetch: () => new Promise(() => {}),
+      setInterval: () => 0,
+    }) as { onmessage: (event: unknown) => void };
+    runInContext(script, context);
+    const plugin = imagesLocked ? "local-bridge-masked" : "local-bridge";
+    const { name } = JSON.parse(readFileSync(path.join(root, `plugins/${plugin}/manifest.json`), "utf8")) as { name: string };
+    const { started } = await startLocalBridge(new Map(), undefined, plugin);
+    context.onmessage({ data: { pluginMessage: { ...started.find((m) => m.type === "dev-start"), imagesHidden: true } } });
+    runInContext('devServer = "http://localhost:1";', context);
+    assert.match(runInContext('runInstructions("t")', context) as string, new RegExp(`「${name.replace(/[()]/g, "\\$&")}」を頼む`));
+    assert.equal(element("hide-images")?.checked, true);
+    assert.equal(element("hide-images")?.disabled, imagesLocked);
+    assert.equal(element("hide-images-locked")?.hidden, !imagesLocked);
   }
 });
 

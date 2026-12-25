@@ -12,6 +12,7 @@ Local Bridge を使う人が最初に読む文書は [Local Bridge 利用ガイ�
 | [Structure Dump](plugins/structure-dump/) | 選択範囲をセクション・画面フレームごとの構造 JSON + スクリーンショットに分け、1 つの ZIP で書き出す |
 | [Component Spec](plugins/component-spec/) | 選択中のコンポーネント群から variant / props の仕様 JSON を書き出す |
 | [Local Bridge](plugins/local-bridge/) | リリースの zip に入れない (clone して、Figma に取り込む)。手元の dev サーバー経由で、AI が Structure Dump と同じ書き出しと Plugin API の script の実行を頼める |
+| [Local Bridge (画像マスク固定)](plugins/local-bridge/README.md#画像マスク固定の版) | Local Bridge と同じもので、「AI に画像を渡さない」がいつもオンになり、画面でも外せない。リリースの zip に入れない |
 
 ## セットアップ
 
@@ -41,6 +42,7 @@ clone 直後や pull 直後は必ずビルドしてから Figma に読み込む�
    - Structure Dump: `plugins/structure-dump/manifest.json`
    - Component Spec: `plugins/component-spec/manifest.json`
    - Local Bridge: `plugins/local-bridge/manifest.json` (AI に書き出しや script を頼ませるときだけ)
+   - Local Bridge (画像マスク固定): `plugins/local-bridge-masked/manifest.json` (Local Bridge を使うが、AI に画像を渡したくないとき)
 
 インポートは初回のみ。以降はどのデザインファイルでも Plugins → Development 配下から実行でき、
 コードを更新したときは再ビルドすれば次の実行から反映される (再インポート不要)。
@@ -55,6 +57,7 @@ Figma は取り込んだときの場所の manifest.json を読み直す (上の
 plugins/structure-dump/   構造 JSON + スクリーンショットの ZIP 書き出し
 plugins/component-spec/   variant / props の仕様書き出し
 plugins/local-bridge/     dev サーバー (scripts/dev-server.mts) につなぎ、AI の依頼を実行する
+plugins/local-bridge-masked/  画像マスク固定の Local Bridge (入口と manifest だけ。中身は local-bridge)
 shared/nodeOrder.ts       複数ノードを選択したときの出力順を、選択順でなく
                           document 上の並び順に固定する (Structure Dump と Component Spec で共有)
 ```

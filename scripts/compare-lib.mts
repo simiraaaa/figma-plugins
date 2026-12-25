@@ -169,7 +169,7 @@ interface ExportIndex {
   frames?: { id?: unknown }[];
 }
 
-/** ページを書き出したときの index.json の meta.scope (plugins/local-bridge/src/code.ts の devTarget) */
+/** ページを書き出したときの index.json の meta.scope (plugins/local-bridge/src/bridge.ts の devTarget) */
 const PAGE_SCOPE_PREFIX = "page:";
 
 function readIndex(dir: string): ExportIndex {

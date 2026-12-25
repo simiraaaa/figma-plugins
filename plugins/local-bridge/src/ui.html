@@ -39,14 +39,14 @@
     <div>このファイル: <span id="dev-file"></span></div>
     <div class="meta">dev サーバーのこのファイル宛ての依頼を待ち、Structure Dump と同じ書き出しをして ZIP を送る。プラグインのコードを build し直すと、このファイル宛ての最後の書き出しの依頼をもう一度書き出す。</div>
     <h2>script の実行</h2>
-    <div class="meta">合言葉を渡した AI は、Plugin API の script でこのファイルを読み書きできる。合言葉はこのファイル専用で、ほかのファイルでは使えない。渡すのは、実行を任せる AI のセッションだけにする。AI に渡す文には、このファイルの名前と fileKey が入る。「合言葉を作り直す」は、ほかのタブのファイルの合言葉も無効にする。</div>
+    <div class="meta">合言葉を渡した AI は、Plugin API の script でこのファイルを読み書きできる。合言葉はこのファイル専用で、ほかのファイルでは使えない。渡すのは、実行を任せる AI のセッションだけにする。AI に渡す文には、このファイルの名前と fileKey が入る。「合言葉を作り直す」は、ほかのタブのファイルの合言葉も無効にする (ふつうの版と画像マスク固定の版は合言葉が別なので、それぞれで作り直す)。</div>
     <div>合言葉: <span id="dev-token"></span></div>
     <div class="dev-run-actions">
       <button id="copy-run">AI に渡す文をコピー</button>
       <button id="renew-token">合言葉を作り直す</button>
     </div>
     <h2>画像</h2>
-    <label class="check"><input type="checkbox" id="hide-images"> AI に画像を渡さない</label>
+    <label class="check"><input type="checkbox" id="hide-images"> AI に画像を渡さない<span id="hide-images-locked" hidden> (この版では外せない)</span></label>
     <div class="meta">オンのあいだ、このファイルの書き出しでは写真などの画像を灰色に塗りつぶし、元の画像も渡さない。画像を取り出す script も実行しない。前に書き出した画像は消えない。</div>
     <h2>記録</h2>
     <div id="dev-log"></div>
@@ -237,6 +237,7 @@ function runInstructions(runToken) {
   return [
     `Figma の Local Bridge の script 実行の口: ${devServer}/run`,
     `行き先のファイル: ${devFile.name} (fileKey: ${devFile.key})`,
+    `人に Local Bridge を開いてもらうときは、「${devFile.plugin}」を頼む`,
     `/run と /export には、いつも ?file=${file} を付けて、このファイル宛てに送る`,
     `合言葉 (X-Run-Token ヘッダ。このファイル専用): ${runToken}`,
     `例: curl -s -X POST '${host}/run?file=${file}' -H 'X-Run-Token: ${runToken}' --data-binary 'return figma.root.name;'`,
@@ -452,10 +453,13 @@ onmessage = (event) => {
       key: msg.fileKey,
       name: msg.fileName.replace(/[\u0000-\u001f\u007f\u0085\u2028\u2029]/g, ""),
       session: msg.session,
+      plugin: msg.pluginName,
     };
     document.getElementById("dev-file").textContent = `${devFile.name} (fileKey: ${devFile.key}・画面: ${devFile.session})`;
     document.getElementById("dev").hidden = false;
     document.getElementById("hide-images").checked = msg.imagesHidden;
+    document.getElementById("hide-images").disabled = msg.imagesLocked;
+    document.getElementById("hide-images-locked").hidden = !msg.imagesLocked;
     askToken(false).then(showRunToken);
     setStatus("依頼を待っている");
     localBridge();
@@ -553,7 +557,7 @@ document.getElementById("copy-run").onclick = async () => {
 document.getElementById("renew-token").onclick = async () => {
   if (stopped) return;
   showRunToken(await askToken(true));
-  devLog("合言葉を作り直した。前の合言葉の付いた script は、どのファイルでも実行しない (ほかのタブでは、渡す文をコピーし直すと新しい合言葉ができる)");
+  devLog("合言葉を作り直した。この版で渡した前の合言葉の付いた script は、どのファイルでも実行しない (ほかのタブでは、渡す文をコピーし直すと新しい合言葉ができる)");
 };
 </script>
 </body>
