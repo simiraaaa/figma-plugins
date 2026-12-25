@@ -6,7 +6,8 @@
  */
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { createDevServer, DEV_PORTS, listenOnCandidatePorts, notStartedMessage } from "./dev-server-lib.mts";
+import { createDevServer, DEV_PORTS } from "./dev-server-lib.mts";
+import { listenOnCandidatePorts, notStartedMessage } from "./dev-server-ports.mts";
 import { checkRepoUpdate, mergeRepoUpdate, type RepoUpdate, UPDATE_CHECK_INTERVAL_MS, updateMessage } from "./update-check.mts";
 
 const { values } = parseArgs({

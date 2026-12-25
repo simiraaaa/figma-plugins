@@ -23,21 +23,18 @@ import {
   type DevServerOptions,
   type DevStatus,
   type DumpRequest,
-  entryPath,
   IMAGE_MODES,
-  listenOnCandidatePorts,
-  listenOnHosts,
-  notStartedMessage,
   parseExportBody,
   type PluginState,
-  readStoredZip,
   type RequestReply,
   type RunReply,
   type RunRequest,
   type StatusReply,
 } from "../scripts/dev-server-lib.mts";
+import { listenOnCandidatePorts, listenOnHosts, notStartedMessage } from "../scripts/dev-server-ports.mts";
 import { releaseManifest } from "../scripts/release-lib.mts";
 import { BRIDGE_META_FILE } from "../scripts/bridge-meta.mts";
+import { entryPath, readStoredZip } from "../scripts/stored-zip.mts";
 import type { RepoUpdate } from "../scripts/update-check.mts";
 // 実行するのは esbuild 産物、型は同じソースから取る(産物側は型を持たない)
 import * as zipDist from "../plugins/structure-dump/dist/zip.mjs";
@@ -2048,6 +2045,52 @@ test("負例: 決着した script の依頼に、あとから届いた結果は�
     const reply = await json<RequestReply>(fetch(`${base}/status?seq=1`));
     assert.equal(reply.state, "done");
     assert.equal(reply.value, 1);
+  } finally {
+    close();
+  }
+});
+
+/** 渡した見出しだけを付けて GET する (Node の fetch は Sec-Fetch-Mode: cors を必ず付け、上書きできない)。待たされたら "pending" */
+function rawGet(port: number, pathAndQuery: string, headers: Record<string, string>): Promise<number | "pending"> {
+  return new Promise((resolve, reject) => {
+    const req = http.get({ host: "127.0.0.1", port, path: pathAndQuery, headers }, (res) => {
+      res.resume();
+      resolve(res.statusCode ?? 0);
+    });
+    req.on("error", reject);
+    req.setTimeout(200, () => {
+      req.off("error", reject);
+      req.on("error", () => {});
+      req.destroy();
+      resolve("pending");
+    });
+  });
+}
+
+test("負例: ブラウザのサイトが Origin の付かない GET で /next に来ても、Local Bridge として受け入れない", async () => {
+  for (const mode of ["no-cors", "navigate"]) {
+    const { base, port, close } = await startServer();
+    try {
+      const site = { "Sec-Fetch-Mode": mode, "Sec-Fetch-Site": "cross-site" };
+      const query = (launch: string, session: string) => `/next?file=${FILE}&name=x&launch=${launch}&session=${session}`;
+      assert.equal(await rawGet(port, query("site", "1"), site), 403, `Sec-Fetch-Mode: ${mode} の /next を受けた`);
+      // サイトが持ち主になっていれば、別の画面として 409 で締め出される
+      const plugin = { Origin: "null", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Site": "cross-site" };
+      assert.equal(await rawGet(port, query("real", "2"), plugin), "pending", "本物の Local Bridge が締め出された");
+      const status = await json<StatusReply>(fetch(`${base}/status`));
+      assert.equal(stateOf(status.plugin)?.session, "2", "本物の Local Bridge が持ち主になっていない");
+    } finally {
+      close();
+    }
+  }
+});
+
+test("Sec-Fetch-Mode の無い /next (curl など) は断らずに受ける", async () => {
+  const { base, port, close } = await startServer();
+  try {
+    assert.equal(await rawGet(port, `/next?file=${FILE}&name=x&launch=L1&session=1`, {}), "pending");
+    const status = await json<StatusReply>(fetch(`${base}/status`));
+    assert.equal(stateOf(status.plugin)?.session, "1");
   } finally {
     close();
   }
