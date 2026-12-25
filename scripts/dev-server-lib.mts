@@ -24,6 +24,7 @@ import {
 import http from "node:http";
 import path from "node:path";
 import { BRIDGE_META_FILE, type BridgeMeta } from "./bridge-meta.mts";
+import { entryPath, readStoredZip, type ZipFile } from "./stored-zip.mts";
 import { type RepoUpdate, updateMessage } from "./update-check.mts";
 
 /**
@@ -84,72 +85,6 @@ const MAX_DEPARTED_REQUESTS = 1000;
 const DEFAULT_KEEP_RESULTS = 20;
 const SCREENSHOT_SCALES: ReadonlySet<number> = new Set([1, 2]);
 export const IMAGE_MODES: ReadonlySet<unknown> = new Set<ImageMode>(["both", "none", "only"]);
-
-// ---------------------------------------------------------------------------
-// ZIP の読み取り (プラグインの zip.ts が作る無圧縮 ZIP だけを読む)
-// ---------------------------------------------------------------------------
-
-export interface ZipFile {
-  name: string;
-  data: Uint8Array;
-}
-
-const CRC_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let n = 0; n < 256; n += 1) {
-    let c = n;
-    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    table[n] = c >>> 0;
-  }
-  return table;
-})();
-
-function crc32(data: Uint8Array): number {
-  let c = 0xffffffff;
-  for (let i = 0; i < data.length; i += 1) c = CRC_TABLE[(c ^ data[i]) & 0xff] ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
-}
-
-export function readStoredZip(bytes: Uint8Array): ZipFile[] {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const eocd = bytes.length - 22;
-  if (eocd < 0 || view.getUint32(eocd, true) !== 0x06054b50) {
-    throw new Error("ZIP の終端 (EOCD) が見つからない");
-  }
-  const count = view.getUint16(eocd + 10, true);
-  let pos = view.getUint32(eocd + 16, true);
-  const decoder = new TextDecoder("utf-8", { fatal: true });
-  const files: ZipFile[] = [];
-  for (let i = 0; i < count; i += 1) {
-    if (view.getUint32(pos, true) !== 0x02014b50) throw new Error("ZIP の中央ディレクトリが壊れている");
-    const method = view.getUint16(pos + 10, true);
-    const crc = view.getUint32(pos + 16, true);
-    const size = view.getUint32(pos + 20, true);
-    const nameLength = view.getUint16(pos + 28, true);
-    const extraLength = view.getUint16(pos + 30, true);
-    const commentLength = view.getUint16(pos + 32, true);
-    const localOffset = view.getUint32(pos + 42, true);
-    const name = decoder.decode(bytes.subarray(pos + 46, pos + 46 + nameLength));
-    if (method !== 0) throw new Error(`無圧縮でないエントリは読めない: ${name}`);
-    const localNameLength = view.getUint16(localOffset + 26, true);
-    const localExtraLength = view.getUint16(localOffset + 28, true);
-    const start = localOffset + 30 + localNameLength + localExtraLength;
-    const data = bytes.subarray(start, start + size);
-    if (data.length !== size || crc32(data) !== crc) throw new Error(`CRC が合わない: ${name}`);
-    files.push({ name, data });
-    pos += 46 + nameLength + extraLength + commentLength;
-  }
-  return files;
-}
-
-/** ZIP 内のパスを dir の下の実パスにする。dir の外を指すパスは throw */
-export function entryPath(dir: string, name: string): string {
-  const resolved = path.resolve(dir, name);
-  if (!resolved.startsWith(path.resolve(dir) + path.sep)) {
-    throw new Error(`展開先の外を指すパス: ${name}`);
-  }
-  return resolved;
-}
 
 // ---------------------------------------------------------------------------
 // 依頼と結果
@@ -264,7 +199,6 @@ export interface PluginState {
   };
 }
 
-/** POST /run の応答。script の結果は書き出しの結果ではないので、status.json と version は動かさない */
 /** リポジトリに新しい版があることの、AI (依頼した側) への知らせ。GET /status と /run・/export の応答に付く (無ければ欄ごと無い) */
 export interface UpdateNotice {
   /** origin/main が HEAD より先にあるコミットの数 */
@@ -273,6 +207,7 @@ export interface UpdateNotice {
   message: string;
 }
 
+/** POST /run の応答。script の結果は書き出しの結果ではないので、status.json と version は動かさない */
 export interface RunReply {
   seq: number;
   /** script が return した値。return しなければ null */
@@ -391,144 +326,6 @@ function hostnameOf(host: string | undefined): string | undefined {
   } catch {
     return undefined;
   }
-}
-
-async function getJson(url: string): Promise<Record<string, unknown> | undefined> {
-  try {
-    const body = (await (await fetch(url, { signal: AbortSignal.timeout(2000) })).json()) as unknown;
-    return typeof body === "object" && body !== null ? (body as Record<string, unknown>) : undefined;
-  } catch {
-    // JSON を返さない・2 秒以内に答えない
-    return undefined;
-  }
-}
-
-/** 使用中のポートの相手が dev サーバーとして GET /status に答えれば、その置き場所と、いまのプラグインがつながる版か */
-async function runningDevServer(base: string): Promise<{ outDir?: string; current: boolean } | undefined> {
-  const status = await getJson(`${base}/status`);
-  if (typeof status?.version !== "number") return undefined;
-  // GET /hello が無い版には、候補のポートを探す新しいプラグインがつながらない
-  const hello = await getJson(`${base}/hello`);
-  return {
-    outDir: typeof status.outDir === "string" ? status.outDir : undefined,
-    current: hello?.app === DEV_SERVER_APP && hello.protocol === DEV_SERVER_PROTOCOL,
-  };
-}
-
-export type CandidateOutcome =
-  /** busy は、先に試して dev サーバーでない相手が使っていたポート */
-  | { kind: "listening"; port: number; servers: http.Server[]; errors: string[]; busy: number[] }
-  /**
-   * 候補のポートで dev サーバーがもう動いている。outDir は古い版では無い。
-   * current が false なら、いまのプラグインがつながらないか、依頼を実行しない古い版
-   */
-  | { kind: "running"; port: number; outDir?: string; current: boolean }
-  /** 候補のポートがどれも、dev サーバーでない相手に使われている */
-  | { kind: "busy"; ports: number[] };
-
-/**
- * 候補のポートを前から順に試し、空いている最初のポートの hosts で待ち受ける。
- * どれかの候補で dev サーバーが動いていれば、新しく起動せずに相乗りする (プラグインは 1 つの dev サーバーにしかつながらない)
- */
-export async function listenOnCandidatePorts(
-  handler: http.RequestListener,
-  ports: readonly number[],
-  hosts: readonly string[]
-): Promise<CandidateOutcome> {
-  // 前の候補が空いていても、後ろの候補で動いている dev サーバーがある
-  // (前の候補を使っていた別のアプリが、その dev サーバーの起動後にポートを手放した)
-  for (const port of ports) {
-    const running = await runningDevServer(`http://${urlHost(hosts[0])}:${port}`);
-    if (running !== undefined) return { kind: "running", port, ...running };
-  }
-  const busy: number[] = [];
-  for (const port of ports) {
-    const outcome = await listenOnHosts(handler, port, hosts);
-    if (outcome.inUse === undefined) {
-      return { kind: "listening", port, servers: outcome.servers, errors: outcome.errors, busy };
-    }
-    // localhost に聞くと、もう片方のアドレスで別のものに届きうるので、使用中だったアドレスに聞く
-    const running = await runningDevServer(`http://${outcome.inUse}:${port}`);
-    if (running !== undefined) return { kind: "running", port, ...running };
-    busy.push(port);
-  }
-  return { kind: "busy", ports: busy };
-}
-
-/** 候補のポートで起動しなかったとき、次にどうするかを返す */
-export function notStartedMessage(outcome: Exclude<CandidateOutcome, { kind: "listening" }>): string {
-  if (outcome.kind === "running") {
-    const where = outcome.outDir === undefined ? "" : `結果の置き場所は ${outcome.outDir}。`;
-    if (!outcome.current) {
-      return (
-        `古い版の dev サーバーが http://localhost:${outcome.port} で動いている。${where}` +
-        "いまのプラグインはこの版につながらないか、この版の依頼を実行しないので、止めてから npm run dev:server で起動し直す。" +
-        "止めると、それを使っているほかのセッションの依頼も止まるので、止める前に人に確かめる"
-      );
-    }
-    return (
-      `dev サーバーはもう http://localhost:${outcome.port} で動いている。${where}新しく起動せず、動いているほうにそのまま依頼する。` +
-      "止めると、それを使っているほかのセッションの依頼も止まる"
-    );
-  }
-  return (
-    `候補のポート ${outcome.ports.join("・")} がどれも、dev サーバーとして答えない相手 (別のアプリか、答えられなくなった dev サーバー) に使われている。` +
-    "どれかを空けるか、候補を変える " +
-    "(scripts/dev-server-lib.mts の DEV_PORTS・plugins/local-bridge/manifest.json の devAllowedDomains・plugins/local-bridge/src/ui.html の DEV_PORTS をそろえて変え、Local Bridge を起動し直す)"
-  );
-}
-
-export interface ListenOutcome {
-  /** 待ち受けているサーバー。使用中のアドレスがあったときは空 (待ち受けた分も閉じる) */
-  servers: http.Server[];
-  /** 使用中だったアドレス (URL に書く形。IPv6 は [] で囲む) */
-  inUse?: string;
-  /** 使用中以外の理由で待ち受けられなかったアドレスと理由 */
-  errors: string[];
-}
-
-/** 待ち受けるアドレスを URL に書く形にする (IPv6 は [] で囲む) */
-function urlHost(host: string): string {
-  return host.includes(":") ? `[${host}]` : host;
-}
-
-/**
- * hosts のそれぞれで port を待ち受ける。どれかが使用中なら、待ち受けた分も閉じる
- * (片方だけで依頼を受け始めると、起動できなかったプロセスが依頼を受けてしまう)
- */
-export function listenOnHosts(
-  handler: http.RequestListener,
-  port: number,
-  hosts: readonly string[]
-): Promise<ListenOutcome> {
-  return new Promise((resolve) => {
-    const listening: http.Server[] = [];
-    const errors: string[] = [];
-    let inUse: string | undefined;
-    let settled = 0;
-    const settle = (): void => {
-      settled += 1;
-      if (settled < hosts.length) return;
-      if (inUse === undefined) {
-        resolve({ servers: listening, errors });
-        return;
-      }
-      listening.forEach((server) => server.close());
-      resolve({ servers: [], inUse, errors });
-    };
-    for (const host of hosts) {
-      const server = http.createServer(handler);
-      server.once("error", (e: NodeJS.ErrnoException) => {
-        if (e.code === "EADDRINUSE") inUse ??= urlHost(host);
-        else errors.push(`${host}: ${e.message}`);
-        settle();
-      });
-      server.listen(port, host, () => {
-        listening.push(server);
-        settle();
-      });
-    }
-  });
 }
 
 /** 409 の本文。reason で、止めた理由を Local Bridge の画面が言い分ける */

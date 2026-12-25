@@ -23,21 +23,18 @@ import {
   type DevServerOptions,
   type DevStatus,
   type DumpRequest,
-  entryPath,
   IMAGE_MODES,
-  listenOnCandidatePorts,
-  listenOnHosts,
-  notStartedMessage,
   parseExportBody,
   type PluginState,
-  readStoredZip,
   type RequestReply,
   type RunReply,
   type RunRequest,
   type StatusReply,
 } from "../scripts/dev-server-lib.mts";
+import { listenOnCandidatePorts, listenOnHosts, notStartedMessage } from "../scripts/dev-server-ports.mts";
 import { releaseManifest } from "../scripts/release-lib.mts";
 import { BRIDGE_META_FILE } from "../scripts/bridge-meta.mts";
+import { entryPath, readStoredZip } from "../scripts/stored-zip.mts";
 import type { RepoUpdate } from "../scripts/update-check.mts";
 // 実行するのは esbuild 産物、型は同じソースから取る(産物側は型を持たない)
 import * as zipDist from "../plugins/structure-dump/dist/zip.mjs";
