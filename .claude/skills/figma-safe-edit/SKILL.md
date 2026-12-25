@@ -12,7 +12,8 @@ Local Bridge 自体の使い方は `<リポ>/plugins/local-bridge/README.md` に
 - `<URL>`: Local Bridge の画面からコピーした文にある dev サーバー (例: `http://localhost:47717`)。
 - `<合言葉>`: 同じ文にある `X-Run-Token` の値。
   合言葉はそのファイル専用で、別のファイル宛ての script に付けても実行されない。
-  これは行き先の取り違えを止めるためのもの。照合を通った script は別のファイルの合言葉 (`figma.clientStorage`) を読み書きできるので、それをしない。
+  これは行き先の取り違えを止めるためのもの。
+  全ファイルの合言葉と画像の設定がある保存場所 (`figma.clientStorage`) には、script から触らない (名前が出てくる script は断られる)。
 - `<fileKey>`: 行き先のファイルの fileKey。
   同じ文の「行き先のファイル」にある。
   人から Figma のファイルのリンク (`https://www.figma.com/design/<fileKey>/<ファイル名>?...`) を渡されたら、その `<fileKey>` の部分を使ってよい。
@@ -190,6 +191,11 @@ npm --prefix <リポ> run -s compare -- <before> <after> --snapshot-before <前�
 - `note`: `--note` で渡した見立ての文 (渡していなければ `null`)。
 
 書き出しの応答に `warnings` があれば、比べた結果を使う前に見る。
+書き出しの `index.json` に `meta.maskedFrames` があれば、人が「AI に画像を渡さない」をオンにしている。
+値は、写真などの画像を灰色に塗った画面の id (空なら、灰色に塗った画面は無い)。
+その画面では before も after も灰色で、画像を差し替えても画像の差分に出ない (構造の差分には、塗りの `imageRef` の変化が出る)。
+画像を差し替えたときは、Figma で直接見て確かめるよう人に頼む。
+
 画面がスリープしているあいだの書き出しは、警告つきで画像が欠けることがある。
 普段は出ない警告があれば、人に画面を起こしてもらい、書き出し直して比べ直す。
 

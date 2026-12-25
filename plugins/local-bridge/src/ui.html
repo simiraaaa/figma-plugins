@@ -127,10 +127,12 @@ function scriptHead(code) {
   return line.length > 60 ? `${line.slice(0, 60)}…` : line;
 }
 
+/** 依頼を本体に渡す。保存した設定とずれていても、人に見えている印のとおりに画像を守れるよう、いまの印を添える */
 function askPlugin(message) {
   return new Promise((resolve) => {
     devResolve = resolve;
-    parent.postMessage({ pluginMessage: message }, "*");
+    const imagesHidden = document.getElementById("hide-images").checked;
+    parent.postMessage({ pluginMessage: { ...message, imagesHidden } }, "*");
   });
 }
 

@@ -93,12 +93,11 @@ export async function changeImagesHidden(
 }
 
 /**
- * 画像の中身を取り出す script (Plugin API の exportAsync・getBytesAsync) と、この設定のキーに触る script か。
- * 名前を組み立てて呼ぶ script までは見つけない (止めるのは、AI がうっかり読むところまで)
+ * 断る script を、中に出てくる Plugin API の名前で見分ける。
+ * 名前を組み立てて呼ぶ script までは見つけない (止めるのは、AI がうっかり読む・消すところまで)
  */
-function readsImages(code: string): boolean {
-  return /\b(?:exportAsync|getBytesAsync)\b/.test(code) || code.includes(IMAGES_HIDDEN_PREFIX);
-}
+const READS_IMAGES = /\b(?:exportAsync|getBytesAsync)\b/;
+const TOUCHES_STORAGE = /\bclientStorage\b/;
 
 export interface RunInput {
   code: string;
@@ -110,6 +109,8 @@ export interface RunInput {
   ownFileKey: string;
   /** 合言葉の保存場所。別のタブで作り直されたら、次の依頼からその値で照合するよう、依頼ごとに読む */
   store: TokenStore;
+  /** 画像を渡さないか。依頼ごとに読む */
+  hidesImages: () => Promise<boolean>;
   /** コードに figma として渡すもの */
   api: unknown;
 }
@@ -194,15 +195,20 @@ export async function runScript(input: RunInput): Promise<string> {
       "合言葉が違うので実行していない (合言葉はファイルごと。このファイルの Local Bridge の「AI に渡す文」にある合言葉を X-Run-Token に付ける)"
     );
   }
+  if (TOUCHES_STORAGE.test(input.code)) {
+    return failure(
+      "プラグインの保存場所 (figma.clientStorage) に触る script は、どのファイルでも実行していない (全ファイルの合言葉と画像の設定を置いているため)。合言葉と画像の設定は、人が Local Bridge の画面で変える"
+    );
+  }
   let hidden: boolean;
   try {
-    hidden = await imagesHidden(input.store, input.ownFileKey);
+    hidden = await input.hidesImages();
   } catch (e) {
     return failure(`画像を渡さない設定を読めないので実行していない: ${errorText(e)}`);
   }
-  if (hidden && readsImages(input.code)) {
+  if (hidden && READS_IMAGES.test(input.code)) {
     return failure(
-      "このファイルは画像を渡さない設定なので、画像を取り出す script (exportAsync・getBytesAsync) と設定に触る script は実行していない。設定は人が Local Bridge の画面で決める。別の手で読もうとせず、画像が要るなら人に頼む"
+      "このファイルは画像を渡さない設定なので、画像を取り出す script (exportAsync・getBytesAsync) は実行していない。設定は人が Local Bridge の画面で決める。別の手で読もうとせず、画像が要るなら人に頼む"
     );
   }
   let fn: (figma: unknown) => Promise<unknown>;

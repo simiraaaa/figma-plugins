@@ -62,8 +62,9 @@ interface DevRunRequest {
 }
 
 type DevMessage =
-  | { type: "dev-request"; request: DevRequest }
-  | { type: "run-request"; request: DevRunRequest }
+  /** imagesHidden は、依頼を渡したときの画面の「AI に画像を渡さない」の印 */
+  | { type: "dev-request"; request: DevRequest; imagesHidden: boolean }
+  | { type: "run-request"; request: DevRunRequest; imagesHidden: boolean }
   /** このファイルの合言葉を読む (無ければ candidate で作る)。renew なら全ファイルの合言葉を消して作り直す */
   | { type: "token-get" | "token-renew"; id: number; candidate: string }
   /** 人が「AI に画像を渡さない」を切り替えた */
@@ -90,15 +91,15 @@ function rasterize(svg: string, width: number, height: number): Promise<Uint8Arr
 
 const IMAGE_MASK: ImageMask = { maskSvg: maskSvgImages, rasterize };
 
-/** この画面での切り替えの保存。画面は保存の前からオンに見えるので、依頼はこれが済んでから設定を読む */
-let imagesHiddenSaving: Promise<unknown> = Promise.resolve();
-
-/** 同じファイルの別の画面で切り替えられることがあるので、依頼ごとに読み、この画面の表示も合わせる */
-async function readImagesHidden(fileKey: string): Promise<boolean> {
-  await imagesHiddenSaving;
-  const hidden = await imagesHidden(figma.clientStorage, fileKey);
-  figma.ui.postMessage({ type: "images-hidden-current", hidden });
-  return hidden;
+/**
+ * 画面の印 (shown) か保存した設定の、どちらかがオンなら画像を渡さない。
+ * 保存の途中・保存の失敗・同じファイルの別の画面での切り替えで 2 つはずれるので、片方だけを見ると、オンに見えているのに渡してしまう。
+ * 保存した設定は依頼ごとに読み、画面の印もそれに合わせる
+ */
+async function hidesImages(fileKey: string, shown: boolean): Promise<boolean> {
+  const stored = await imagesHidden(figma.clientStorage, fileKey);
+  figma.ui.postMessage({ type: "images-hidden-current", hidden: stored });
+  return shown || stored;
 }
 
 /** 小さくしたかは残さず、開くたびに広げた大きさで始める */
@@ -150,9 +151,7 @@ async function runLocalBridge(): Promise<void> {
       return;
     }
     if (msg.type === "images-hidden-set") {
-      const saving = changeImagesHidden(figma.clientStorage, fileKey, msg.hidden);
-      imagesHiddenSaving = saving;
-      const changed = await saving;
+      const changed = await changeImagesHidden(figma.clientStorage, fileKey, msg.hidden);
       figma.ui.postMessage({ type: "images-hidden", hidden: changed.hidden, error: changed.error });
       return;
     }
@@ -165,8 +164,6 @@ async function runLocalBridge(): Promise<void> {
       return;
     }
     if (msg.type === "run-request") {
-      // 切り替えの保存を待ち、画面の表示を合わせる。設定を読めないときは runScript が断る
-      await readImagesHidden(fileKey).catch(() => undefined);
       const { seq, code, token } = msg.request;
       const body = await runScript({
         code,
@@ -174,6 +171,7 @@ async function runLocalBridge(): Promise<void> {
         fileKey: msg.request.fileKey,
         ownFileKey: fileKey,
         store: figma.clientStorage,
+        hidesImages: () => hidesImages(fileKey, msg.imagesHidden),
         api: figma,
       });
       figma.ui.postMessage({ type: "run-result", seq, body });
@@ -197,7 +195,7 @@ async function runLocalBridge(): Promise<void> {
     }
     let hidden: boolean;
     try {
-      hidden = await readImagesHidden(fileKey);
+      hidden = await hidesImages(fileKey, msg.imagesHidden);
     } catch (err) {
       const message = `画像を渡さない設定を読めないので書き出していない: ${failureText(err)}`;
       figma.ui.postMessage({ type: "dev-error", seq: request.seq, message });

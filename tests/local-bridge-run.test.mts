@@ -53,7 +53,8 @@ async function run(
   store: TokenStore = memoryStore(),
   fileKey: unknown = OWN
 ) {
-  const body = await runScript({ code, token, fileKey, ownFileKey: OWN, store, api });
+  const hidesImages = () => imagesHidden(store, OWN);
+  const body = await runScript({ code, token, fileKey, ownFileKey: OWN, store, hidesImages, api });
   assert.ok(body.length <= MAX_RUN_RESULT_CHARS, `本文が上限を超えた: ${body.length}`);
   return JSON.parse(body) as RunResultBody;
 }
@@ -132,6 +133,7 @@ test("負例: 作り直すと全ファイルの合言葉を消し、このファ
     fileKey: "fileKeyB",
     ownFileKey: "fileKeyB",
     store,
+    hidesImages: async () => false,
     api,
   });
   assert.match(errorOf(JSON.parse(onB) as RunResultBody), /合言葉がまだ無い.*実行していない/);
@@ -257,7 +259,6 @@ test("負例: 画像を渡さない設定がオンなら、画像を取り出す
   for (const code of [
     "figma.touch(); return node.exportAsync();",
     "figma.touch(); return figma.getImageByHash(h).getBytesAsync();",
-    `figma.touch(); await figma.clientStorage.deleteAsync("${imagesHiddenKey(OWN)}");`,
   ]) {
     assert.match(errorOf(await run(code, api, "t1", store)), /画像を渡さない設定.*実行していない/);
   }
@@ -265,6 +266,20 @@ test("負例: 画像を渡さない設定がオンなら、画像を取り出す
   assert.deepEqual(await run("return figma.touch();", api, "t1", store), { ok: true, value: 1 });
   // オフなら同じ script が動く
   assert.deepEqual(await run("return typeof figma.exportAsync;", api), { ok: true, value: "undefined" });
+});
+
+test("負例: 保存場所に触る script は、画像を渡さない設定がオフのファイルでも実行しない (別のファイルの設定を消せるため)", async () => {
+  const other = imagesHiddenKey("fileKeyB");
+  const store = memoryStore({ [runTokenKey(OWN)]: "t1", [other]: true });
+  for (const code of [
+    `await figma.clientStorage.deleteAsync("${other}");`,
+    "for (const key of await figma.clientStorage.keysAsync()) await figma.clientStorage.deleteAsync(key);",
+    `const { clientStorage: s } = figma; await s.setAsync("${other}", false);`,
+    'return figma["clientStorage"].keysAsync();',
+  ]) {
+    assert.match(errorOf(await run(code, { clientStorage: store }, "t1", store)), /保存場所.*実行していない/, code);
+  }
+  assert.deepEqual([...store.data], [[runTokenKey(OWN), "t1"], [other, true]]);
 });
 
 test("負例: 画像を渡さない設定を読めなければ、script を実行しない", async () => {
