@@ -45,7 +45,7 @@ import {
 import zipReadme from "./zip-readme.md";
 import { buildZip, utf8Encode, ZipEntry } from "./zip";
 
-export const PLUGIN_VERSION = "0.4.1";
+export const PLUGIN_VERSION = "0.4.2";
 
 // ---------------------------------------------------------------------------
 // Variables・スタイル・コンポーネント名の解決 (書き出し 1 回ぶんの cache を持つ)
