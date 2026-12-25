@@ -1006,6 +1006,7 @@ test("負例: 画像を描きうる塗り・効果・ノードと、知らない
     "シェーダーの塗り": { type: "RECTANGLE", fills: [{ type: "SHADER" }] },
     "知らない塗り": { type: "RECTANGLE", fills: [{ type: "FUTURE_PAINT" }] },
     "部分ごとに塗りの違うベクター": { type: "VECTOR", fills: MIXED },
+    "グループの背景の画像": { type: "GROUP", backgrounds: [image] },
     "知らない効果": { type: "FRAME", effects: [{ type: "SHADER" }] },
     "知らないノード": { type: "WIDGET" },
     "スライスそのもの": { type: "SLICE" },

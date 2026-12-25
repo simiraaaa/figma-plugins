@@ -772,6 +772,8 @@ function treeMayDrawRaster(node: AnyNode, mixed: unknown): boolean {
   return (
     !NON_RASTER_NODE_TYPES.has(node.type) ||
     fillsMayDrawRaster(node, mixed) ||
+    // GROUP は fills を持たず、背景の塗りを backgrounds に持つ
+    paintsMayDrawRaster(node.backgrounds) ||
     node.strokes === mixed ||
     paintsMayDrawRaster(node.strokes) ||
     (Array.isArray(node.effects) &&
