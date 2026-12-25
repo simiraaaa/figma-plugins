@@ -4,6 +4,7 @@
  * 梱包リストは manifest.json の参照 (main / ui) から導出する。
  * 梱包側と manifest に同じパスを二重定義すると、片方だけ変えたとき
  * 「開ける zip だが Figma で動かない」配布物が通るため。
+ * LICENSE は manifest に載らないので、呼び出し側が渡すパスから足す。
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";

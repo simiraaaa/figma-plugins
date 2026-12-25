@@ -3,7 +3,7 @@
  *
  * 実行: npm test
  * 梱包リストは manifest.json の参照から導出され (二重定義しない)、LICENSE が加わる。
- * 合成した plugin ディレクトリで、導出結果とエラー経路 (参照先欠落・版不一致) を見る。
+ * 合成した plugin ディレクトリで、導出結果とエラー経路 (参照先や LICENSE の欠落・版不一致) を見る。
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
