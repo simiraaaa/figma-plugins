@@ -1017,8 +1017,8 @@ test("負例: 画像を描きうる塗り・効果・ノードと、知らない
       fills: MIXED,
       vectorNetwork: { vertices: [], segments: [], regions: [{ fills: [solid(0, 0, 1)] }, {}] },
     },
-    // パス上の文字も vectorNetwork を持つ
-    "塗りが混在したパス上の文字": { type: "TEXT_PATH", fills: MIXED, vectorNetwork: faces() },
+    // パス上の文字も vectorNetwork を持つ。面が単色でも、文字に画像が無いとは言えない
+    "塗りが混在したパス上の文字": { type: "TEXT_PATH", fills: MIXED, vectorNetwork: faces([solid(0, 0, 1)]) },
     "グループの背景の画像": { type: "GROUP", backgrounds: [image] },
     "知らない効果": { type: "FRAME", effects: [{ type: "SHADER" }] },
     "知らないノード": { type: "WIDGET" },
